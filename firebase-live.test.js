@@ -23,7 +23,7 @@ async function runTests(FirebaseLive,SharedDemonstrations){
   async function settle(){for(let i=0;i<20;i++)await Promise.resolve();}
   async function advance(ms){await settle();now+=ms;for(let round=0;round<20;round++){const ready=[...timers].filter(([,t])=>t.at<=now);if(!ready.length)break;for(const [id,t] of ready){timers.delete(id);t.fn();}await settle();}}
   const errors=[],states={};
-  const client=(uid,role)=>{const c=FirebaseLive.create({sdk:sdkFor(uid),db,uid,tabId:'tab-'+uid,normalize:SharedDemonstrations.normalize,onError:e=>errors.push(e),clock:()=>now,setTimer:(fn,ms)=>{timers.set(++tid,{fn,at:now+ms});return tid;},clearTimer:id=>timers.delete(id)});c.watch(s=>{states[uid]=s;});c.setProfile({role,name:uid});return c;};
+  const client=(uid,role)=>{const c=FirebaseLive.create({sdk:sdkFor(uid),db,uid,tabId:'tab-'+uid,normalize:SharedDemonstrations.normalize,onError:e=>{if(e)errors.push(e);},clock:()=>now,setTimer:(fn,ms)=>{timers.set(++tid,{fn,at:now+ms});return tid;},clearTimer:id=>timers.delete(id)});c.watch(s=>{states[uid]=s;});c.setProfile({role,name:uid});return c;};
   const master=client('master','master'),players=Array.from({length:6},(_,i)=>client('p'+i,'player'));
   await advance(0);
   assert(Object.keys(states.master.players).length===6,'six players present');
@@ -39,11 +39,11 @@ async function runTests(FirebaseLive,SharedDemonstrations){
   assert(change.kind==='update'&&Object.keys(change.value).length===1&&change.value['annotation/cells/2,0']===true,'coalesced one-cell delta');
   const disconnect=(uid)=>{for(const w of watchers)if(w.owner===uid&&w.path==='.info/connected')w.callback({val:()=>false});for(const [path,owner] of [...disconnects])if(owner===uid){put(path,null);disconnects.delete(path);}notify();};
   disconnect('p1');await advance(0);
-  assert(!states.master.players.p1&&!states.master.demonstrations['tab-p1'],'disconnect clears presence and annotation');
+  assert(!states.master.players['p1:tab-p1']&&!states.master.demonstrations['tab-p1'],'disconnect clears presence and annotation');
   for(const w of watchers)if(w.owner==='p1'&&w.path==='.info/connected')w.callback({val:()=>true});
-  await advance(0);assert(states.master.players.p1&&states.master.demonstrations['tab-p1'],'reconnect republishes latest state');
+  await advance(0);assert(states.master.players['p1:tab-p1']&&states.master.demonstrations['tab-p1'],'reconnect republishes latest state');
   await master.kick('p2','tab-p2');await advance(0);
-  assert(!states.master.players.p2&&states.p2.kicked,'kick propagates');
+  assert(!states.master.players['p2:tab-p2']&&states.p2.kicked,'kick propagates');
   const kickedCount=operations.length;players[2].publish({...base,cells:[[99,99]]});await advance(150);
   assert(operations.length===kickedCount,'kicked client no longer publishes');
   assert(!errors.length,'no adapter errors');
