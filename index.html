@@ -1945,13 +1945,14 @@
   <script src="browser-preferences.js"></script>
   <script src="project-store.js"></script>
   <script src="realtime-project.js"></script>
-  <script src="shared-demonstrations.js?v=hybrid33"></script>
+  <script src="shared-demonstrations.js?v=hybrid100"></script>
+  <script src="remote-demonstration-motion.js?v=hybrid100"></script>
   <script src="movement-requests.js"></script>
-  <script src="firebase-hybrid-config.js?v=hybrid33"></script>
-  <script src="firebase-live.js?v=hybrid33"></script>
-  <script src="firebase-requests.js?v=hybrid33"></script>
-  <script src="firebase-hybrid.js?v=hybrid33"></script>
-  <script src="firebase-project.js?v=hybrid33"></script>
+  <script src="firebase-hybrid-config.js?v=hybrid100"></script>
+  <script src="firebase-live.js?v=hybrid100"></script>
+  <script src="firebase-requests.js?v=hybrid100"></script>
+  <script src="firebase-hybrid.js?v=hybrid100"></script>
+  <script src="firebase-project.js?v=hybrid100"></script>
   <script src="project-controller.js"></script>
   <script src="command-bar.js"></script>
   <script src="grid-area-tools.js"></script>
@@ -7696,61 +7697,150 @@
           preview: highlightSession ? { shape: state.highlightShape || "path", start: at(highlightSession.start), end: at(highlightSession.end), erase: highlightSession.erase } : null,
           ruler: ruler ? { start: { col: ruler.start.col, row: ruler.start.row }, end: { col: ruler.end.col, row: ruler.end.row } } : null, moves };
       }
+      // Only remote highlight/ruler visuals are interpolated. Local tools and movement remain unchanged.
+      const remoteMotion = RemoteDemonstrationMotion.create({ duration: 100 });
+      const remoteVisuals = new Map();
+      const localToolLabels = document.createElement("div");
+      sharedDemonstrationsLayer.append(localToolLabels);
+      let remoteGeometryKey = "";
+      const reducedToolMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const remoteSvg = (name, attrs = {}) => {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+        Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+        return node;
+      };
+      function removeRemoteOwner(id) {
+        const visual = remoteVisuals.get(id);
+        if (!visual) return;
+        for (const tool of visual.tools.values()) remoteMotion.remove(tool);
+        for (const item of visual.cells.values()) item.animation?.cancel();
+        visual.group.remove(); remoteVisuals.delete(id);
+      }
+      function clearRemoteVisuals() {
+        remoteMotion.clear();
+        for (const id of remoteVisuals.keys()) removeRemoteOwner(id);
+        localToolLabels.replaceChildren();
+        sharedDemonstrationsLayer.replaceChildren(localToolLabels);
+        remoteGeometryKey = ""; demonstrationRenderKey = "";
+      }
+      function getRemoteOwner(id, world) {
+        if (remoteVisuals.has(id)) return remoteVisuals.get(id);
+        const group = document.createElement("div"); group.dataset.demonstrationOwner = id;
+        const svg = remoteSvg("svg", {width:world.width,height:world.height});
+        Object.assign(svg.style,{position:"absolute",inset:"0",overflow:"hidden"});
+        const cellLayer = remoteSvg("g"), guideLayer = remoteSvg("g");
+        const labels = document.createElement("div"), moveLayer = document.createElement("div");
+        svg.append(cellLayer,guideLayer); group.append(svg,labels,moveLayer); sharedDemonstrationsLayer.append(group);
+        const visual = {group,cellLayer,guideLayer,labels,moveLayer,cells:new Map(),tools:new Map(),movesKey:""};
+        remoteVisuals.set(id,visual); return visual;
+      }
+      function syncRemoteCells(visual, cells, bounds) {
+        const wanted = new Map([...cells].filter(([,p])=>p.col>=bounds.minCol&&p.col<=bounds.maxCol&&p.row>=bounds.minRow&&p.row<=bounds.maxRow));
+        let changes=0;
+        for (const key of wanted.keys()) if (!visual.cells.has(key)||visual.cells.get(key).exiting) changes++;
+        for (const [key,item] of visual.cells) if (!wanted.has(key)&&!item.exiting) changes++;
+        // Avoid hundreds of simultaneous animations when a very large area changes.
+        const animate = !reducedToolMotion() && changes <= 400;
+        function fade(item, from, to, done) {
+          item.animation?.cancel(); item.animation=null;
+          if (!animate || typeof item.node.animate !== "function") { item.node.style.opacity=String(to); done?.(); return; }
+          const animation=item.node.animate([{opacity:from},{opacity:to}],{duration:100,easing:"linear",fill:"both"});
+          item.animation=animation;
+          animation.finished.then(()=>{
+            if (item.animation!==animation) return;
+            item.node.style.opacity=String(to); item.animation=null; animation.cancel(); done?.();
+          }).catch(()=>{});
+        }
+        for (const [key,item] of visual.cells) if (!wanted.has(key)&&!item.exiting) {
+          const from=Number(getComputedStyle(item.node).opacity);
+          item.exiting=true;
+          fade(item,from,0,()=>{if(item.exiting){item.node.remove();visual.cells.delete(key);}});
+        }
+        for (const [key,p] of wanted) {
+          let item=visual.cells.get(key);
+          if (item&&!item.exiting) continue;
+          if (item) { const from=Number(getComputedStyle(item.node).opacity); item.exiting=false; fade(item,from,1); }
+          else { const node=createHighlightCell(p.col,p.row); item={node,exiting:false,animation:null};visual.cells.set(key,item);visual.cellLayer.append(node);fade(item,0,1); }
+        }
+      }
+      function syncRemoteLine(visual, kind, value, text, center, scale) {
+        let tool=visual.tools.get(kind);
+        if (!value) {
+          if(tool){remoteMotion.remove(tool);tool.line.remove();tool.label.remove();visual.tools.delete(kind);}return;
+        }
+        const start=center(value.start),end=center(value.end),target=[start.x,start.y,end.x,end.y];
+        const identity=kind+":"+value.start.col+","+value.start.row+":"+(value.shape||"")+":"+(value.erase||false);
+        if (tool&&tool.identity!==identity) {
+          remoteMotion.remove(tool);tool.line.remove();tool.label.remove();visual.tools.delete(kind);tool=null;
+        }
+        if (!tool) {
+          const line=remoteSvg("line",{class:kind==="ruler"?"ruler-layer__line":"grid-highlight-guide","data-active":"true"});
+          const label=remoteSvg("text",{"text-anchor":"middle","dominant-baseline":"middle",class:"grid-highlight-value","data-active":"true"});
+          if(kind==="ruler"){line.dataset.sharedRuler="true";line.style.stroke="var(--color-accent)";}
+          visual.guideLayer.append(line,label);tool={line,label,identity};visual.tools.set(kind,tool);
+        }
+        const {line,label}=tool;
+        if(kind==="ruler")line.style.strokeWidth=`${2/scale}px`;
+        label.style.fontSize=`${15/scale}px`;label.textContent=text;label.setAttribute("data-active",String(Boolean(text)));
+        remoteMotion.set(tool,target,([x1,y1,x2,y2])=>{
+          line.setAttribute("x1",x1);line.setAttribute("y1",y1);line.setAttribute("x2",x2);line.setAttribute("y2",y2);
+          if(text){
+            const position=kind==="ruler"?getRulerLabelPosition({x:x1,y:y1},{x:x2,y:y2},text.length*9/scale,18/scale,12/scale):{x:(x1+x2)/2,y:(y1+y2)/2};
+            label.setAttribute("x",position.x);label.setAttribute("y",position.y);
+          }
+        },[start.x,start.y,start.x,start.y]);
+      }
       function renderSharedDemonstrations(shared, self, now) {
         const visible = SharedDemonstrations.visible(shared, activeSceneId, self, now, movementQueue), world = getWorldDimensions();
         const localCells = new Set(highlightCells.keys());
         if (highlightSession) for (const key of highlightSession.preview.keys()) {
           if (highlightSession.erase) localCells.delete(key); else localCells.add(key);
         }
-        const key = JSON.stringify([visible, activeSceneId, world, state.size, state.distance, getCameraScale(), toolAuthor(), [...localCells], rulerSession?.start]);
-        if (key === demonstrationRenderKey) return;
-        demonstrationRenderKey = key;
-        sharedDemonstrationsLayer.replaceChildren();
-        const svgNode = (name, attrs = {}) => { const node = document.createElementNS("http://www.w3.org/2000/svg", name); Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value)); return node; };
         const origin = getGridOrigin(), cell = state.size, scale = getCameraScale();
+        const geometryKey=JSON.stringify([activeSceneId,world,origin,cell]);
+        const key = JSON.stringify([visible, geometryKey, state.distance, scale, toolAuthor(), [...localCells], rulerSession?.start]);
+        if (key === demonstrationRenderKey) return;
+        if(geometryKey!==remoteGeometryKey){clearRemoteVisuals();remoteGeometryKey=geometryKey;}
+        demonstrationRenderKey = key;
+        if(!localToolLabels.isConnected)sharedDemonstrationsLayer.append(localToolLabels);
         const center = p => ({ x: origin.x + (p.col + .5) * cell, y: origin.y + (p.row + .5) * cell });
         const bounds = { minCol: Math.ceil(-origin.x / cell), maxCol: Math.floor((world.width - origin.x) / cell) - 1, minRow: Math.ceil(-origin.y / cell), maxRow: Math.floor((world.height - origin.y) / cell) - 1 };
-        const occupied = [];
-        if (rulerSession) addToolAuthor(sharedDemonstrationsLayer, toolAuthor(), rulerSession.start, "ruler", occupied);
-        labelHighlightAreas(sharedDemonstrationsLayer, toolAuthor(), localCells, occupied);
+        const occupied = [], wantedOwners=new Set(visible.map(entry=>entry.id));
+        for(const id of remoteVisuals.keys())if(!wantedOwners.has(id))removeRemoteOwner(id);
+        localToolLabels.replaceChildren();
+        if (rulerSession) addToolAuthor(localToolLabels, toolAuthor(), rulerSession.start, "ruler", occupied);
+        labelHighlightAreas(localToolLabels, toolAuthor(), localCells, occupied);
         for (const entry of visible) {
-          const group = document.createElement("div"); group.dataset.demonstrationOwner = entry.id; sharedDemonstrationsLayer.append(group);
-          const svg = svgNode("svg", { width: world.width, height: world.height });
-          Object.assign(svg.style, { position: "absolute", inset: "0", overflow: "hidden" }); group.append(svg);
+          const visual=getRemoteOwner(entry.id,world);
           const cells = new Map(entry.cells.map(([col, row]) => [`${col},${row}`, { col, row }]));
           let previewArea = null;
           if (entry.preview) {
             previewArea = GridAreaTools.area(entry.preview.shape, entry.preview.start, entry.preview.end, bounds);
             previewArea.cells.forEach(p => { const key = `${p.col},${p.row}`; if (entry.preview.erase) cells.delete(key); else cells.set(key, p); });
           }
-          for (const p of cells.values()) if (p.col >= bounds.minCol && p.col <= bounds.maxCol && p.row >= bounds.minRow && p.row <= bounds.maxRow) svg.append(createHighlightCell(p.col, p.row));
-          const author = entry.actorName;
-          labelHighlightAreas(group, author, cells, occupied);
-          if (entry.ruler) addToolAuthor(group, author, center(entry.ruler.start), "ruler", occupied);
-          const line = (start, end, className) => { const node = svgNode("line", { x1: start.x, y1: start.y, x2: end.x, y2: end.y, class: className }); svg.append(node); return node; };
-          const label = (x, y, text, className) => { const node = svgNode("text", { x, y, "text-anchor": "middle", "dominant-baseline": "middle", class: className, "data-active": "true" }); node.style.fontSize = `${15 / scale}px`; node.textContent = text; svg.append(node); };
-          if (entry.preview) {
-            const start = center(entry.preview.start), end = center(entry.preview.end);
-            line(start, end, "grid-highlight-guide").dataset.active = "true";
-            if (entry.preview.shape !== "path" && previewArea.steps) label((start.x + end.x) / 2, (start.y + end.y) / 2, rulerNumberFormat.format(previewArea.steps * state.distance), "grid-highlight-value");
-          }
-          if (entry.ruler) {
-            const start = center(entry.ruler.start), end = center(entry.ruler.end);
-            const node = line(start, end, "ruler-layer__line"); node.dataset.sharedRuler = "true"; node.style.stroke = "var(--color-accent)"; node.style.strokeWidth = `${2 / scale}px`;
-            const text = rulerNumberFormat.format(getRulerDistance(entry.ruler.start, entry.ruler.end, state.distance));
-            const position = getRulerLabelPosition(start, end, text.length * 9 / scale, 18 / scale, 12 / scale);
-            label(position.x, position.y, text, "grid-highlight-value");
-          }
+          syncRemoteCells(visual,cells,bounds);
+          visual.labels.replaceChildren();
+          const author=entry.actorName;
+          labelHighlightAreas(visual.labels, author, cells, occupied);
+          if (entry.ruler) addToolAuthor(visual.labels, author, center(entry.ruler.start), "ruler", occupied);
+          const previewText=entry.preview&&entry.preview.shape!=="path"&&previewArea.steps?rulerNumberFormat.format(previewArea.steps*state.distance):"";
+          const rulerText=entry.ruler?rulerNumberFormat.format(getRulerDistance(entry.ruler.start,entry.ruler.end,state.distance)):"";
+          syncRemoteLine(visual,"preview",entry.preview,previewText,center,scale);
+          syncRemoteLine(visual,"ruler",entry.ruler,rulerText,center,scale);
+          // Preserve the existing movement marker/guide rendering, with no added motion.
+          const movesKey=JSON.stringify([entry.moves,scale,state.cameraX,state.cameraY]);
+          if(movesKey!==visual.movesKey){
+            visual.movesKey=movesKey;visual.moveLayer.replaceChildren();
           for (const move of entry.moves) {
             const marker = document.createElement("span"); marker.className = "grid-point-marker"; marker.dataset.sharedMove = move.id;
-            setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); group.append(marker);
-            appendMovementDistanceLabel(group, move.from, move.to);
+            setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); visual.moveLayer.append(marker);
+            appendMovementDistanceLabel(visual.moveLayer, move.from, move.to);
             const source = getGridFootprintRect(move.from.col, move.from.row, move.from.size), target = getGridFootprintRect(move.to.col, move.to.row, move.to.size);
             const start = getRectEdgePointToward(source, target.centerX, target.centerY), end = getRectEdgePointToward(target, source.centerX, source.centerY);
             const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
-            if (length >= 6) { const guide = document.createElement("span"); guide.className = "movement-guide"; Object.assign(guide.style, { left: `${start.x}px`, top: `${start.y}px`, width: `${length}px`, transform: `translateY(-50%) rotate(${Math.atan2(dy, dx)}rad)` }); group.append(guide); }
+            if (length >= 6) { const guide = document.createElement("span"); guide.className = "movement-guide"; Object.assign(guide.style, { left: `${start.x}px`, top: `${start.y}px`, width: `${length}px`, transform: `translateY(-50%) rotate(${Math.atan2(dy, dx)}rad)` }); visual.moveLayer.append(guide); }
           }
-          sharedDemonstrationsLayer.append(group);
+          }
         }
       }
       async function startSharedDemonstrations(store) {
@@ -7765,7 +7855,7 @@
         refreshPresence();
         demonstrationChannel = SharedDemonstrations.start({ store, clock, id: demonstrationId, roster: () => movementQueue, snapshot: snapshotDemonstrations, render: renderSharedDemonstrations,
           onError: error => { const status = document.getElementById("demonstration-sync-state"); status.hidden = !error; status.textContent = error ? `Demonstrações não sincronizadas: ${error.message}` : ""; } });
-        window.addEventListener("pagehide", event => { if (!event.persisted) { demonstrationChannel.stop(); store.stopLive?.(); } });
+        window.addEventListener("pagehide", event => { if (!event.persisted) { demonstrationChannel.stop(); clearRemoteVisuals(); store.stopLive?.(); } });
         } catch (error) { const status = document.getElementById("demonstration-sync-state"); status.hidden = false; status.textContent = `Demonstrações não sincronizadas: ${error.message}`; }
       }
 
@@ -7895,7 +7985,7 @@
         document.querySelector("main.workspace").inert = true;
         document.querySelectorAll("dialog[open]").forEach(d => d.close());
         clearGridHighlights(); finishRulerMeasurement(); clearAllGridPoints(); clearTokenSelection();
-        pendingMovementLayer.replaceChildren(); sharedDemonstrationsLayer.replaceChildren();
+        pendingMovementLayer.replaceChildren(); clearRemoteVisuals();
         syncUserRoleControls();
         openUserRoleDialog();
         document.getElementById("removed-notice").hidden = false;
