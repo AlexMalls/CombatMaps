@@ -1,6 +1,6 @@
 # CombatMaps — migração híbrida (staging)
 
-**Não publicar em produção ainda.** A flag em `firebase-hybrid-config.js` permanece desabilitada. A branch main não foi modificada.
+**Não publicar em produção ainda.** A flag em `firebase-hybrid-config.js` está habilitada exclusivamente no projeto `combatmaps-teste`. A branch main não foi modificada.
 
 ## Referência de produção — 15/12/2026
 Dados informados pelo responsável por capturas do Firebase Console:
@@ -12,7 +12,7 @@ Dados informados pelo responsável por capturas do Firebase Console:
 ## Divisão
 - Firestore: projeto permanente (cenas, tokens, estados, configurações globais, posições definitivas). A aprovação grava um recibo imutável por pedido junto das posições definitivas na mesma transação, para que uma queda entre os bancos não aplique o movimento duas vezes.
 - Realtime Database: `combatmaps/v2/live/{uid}/{connection}` (presença e ferramentas); `requests/{uid}/{tab}/{id}`, `decisions/{uid}/{tab}/{id}`, `removed/{uid}/{tab}` (expulsão). Os caminhos são independentes por sessão. Decisões antigas são removidas oportunisticamente após 24h, quando o mestre decide novos pedidos; recibos e tombstones permanecem até política de retenção validada.
-- `onDisconnect().remove()` registrado antes da presença, novamente a cada reconexão. Sem heartbeat de presença ou de marcação parada no modo híbrido. Escritas de ferramentas limitadas a 150 ms, diferenças por célula, campo e token. Pedidos não são retransmitidos pelo timer.
+- `onDisconnect().remove()` registrado antes da presença, novamente a cada reconexão. Sem heartbeat de presença ou de marcação parada no modo híbrido. Escritas de ferramentas limitadas a 33 ms no RTDB (até ~30 Hz), com amostragem local a cada 16 ms e coalescência durante a confirmação de rede. Firestore legado permanece em 150 ms, diferenças por célula, campo e token. Pedidos não são retransmitidos pelo timer.
 - Imagens e preferências do navegador permanecem no mecanismo original.
 
 ## Configurar o teste
