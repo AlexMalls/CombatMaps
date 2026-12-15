@@ -100,15 +100,34 @@
      }
     });
    },
-   async removeHybridPlayer(actorId){
-    return s.fire.runTransaction(s.db,async tx=>{
-     const ref=part('~movement-requests'),snap=await tx.get(ref);
-     const state=snap.exists()?JSON.parse(snap.data().json):{pending:[],decisions:[]};
-     const ids=(state.pending||[]).filter(r=>r.actorId===actorId).map(r=>r.id);
-     const next=movements.decide(state,null,ids,false).state;
-     next.removed=[...new Set([...next.removed,actorId])].slice(-500);
-     if(JSON.stringify(state)!==JSON.stringify(next))writeQueue(tx,ref,next);
+   async finalizeHybridRequests(requests,accept){
+    if(!requests.length)return [];
+    if(requests.length>100||new Set(requests.map(r=>r.id)).size!==requests.length||requests.some(r=>!/^move~[a-f0-9-]{36}$/.test(r.id)||typeof r.actorId!=='string'))throw Error('Pedidos inválidos.');
+    const receipt=id=>s.fire.doc(s.db,'projects','main','movementReceipts',id);
+    const result=await s.fire.runTransaction(s.db,async tx=>{
+     const snapshots=await Promise.all(requests.map(r=>tx.get(receipt(r.id))));
+     const existing=new Map(),pending=[];
+     requests.forEach((r,i)=>{
+      if(!snapshots[i].exists()){pending.push(r);return;}
+      const d=snapshots[i].data();
+      if(d.actorId!==r.actorId)throw Error('Identidade do pedido divergente.');
+      existing.set(r.id,{id:r.id,actorId:r.actorId,status:d.status,reason:d.reason});
+     });
+     let current={project:null,parts:{},revision:0};
+     if(accept&&pending.length){
+      const head=await tx.get(meta);
+      if(head.exists())current=head.data().revision===revision&&project?{parts,project,revision}:await read(tx,head.data());
+     }
+     const decision=movements.decide({pending,decisions:[]},current.project,pending.map(r=>r.id),accept);
+     const saved=accept&&decision.project?writeProject(tx,current,codec.validateProject(decision.project)):null;
+     for(const d of decision.state.decisions){
+      tx.set(receipt(d.id),{...d,decidedAt:s.fire.serverTimestamp()});
+      existing.set(d.id,d);
+     }
+     return {saved,decisions:requests.map(r=>existing.get(r.id))};
     });
+    if(result.saved)remember(result.saved);
+    return result.decisions;
    },
    watchMovementRequests(onChange,onError=()=>{}){
     return s.fire.onSnapshot(part('~movement-requests'),{includeMetadataChanges:true},snapshot=>{if(snapshot.metadata?.hasPendingWrites||snapshot.metadata?.fromCache)return;try{onChange(snapshot.exists()?JSON.parse(snapshot.data().json):{pending:[],decisions:[]})}catch(error){onError(error)}},onError);
