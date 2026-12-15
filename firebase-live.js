@@ -1,6 +1,7 @@
 // Staging adapter: ephemeral Firebase RTDB transport. No heartbeat or global document writes.
 (function(root){
 'use strict';
+const SYNC_INTERVAL_MS=33;
 function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}){
   const base='combatmaps/v2', ref=path=>sdk.ref(db,path);
   const live=ref(base+'/live'), removed=ref(base+'/removed');
@@ -44,7 +45,7 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
     if(closed||!online||!connection||busy||timer!==null||blocked||kicks[uid]?.[tabId])return;
     const desired=profile?{profile,annotation}:null;
     if(equal(sent,desired))return;
-    timer=setTimer(()=>{timer=null;void flush();},Math.max(0,150-(clock()-last),retryAt-clock()));
+    timer=setTimer(()=>{timer=null;void flush();},Math.max(0,SYNC_INTERVAL_MS-(clock()-last),retryAt-clock()));
   }
   async function flush(){
     if(closed||!online||!connection||busy||kicks[uid]?.[tabId])return;
@@ -99,5 +100,5 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
     get kicked(){return !!kicks[uid]?.[tabId];},
   };
 }
-const api={create:createLive};if(typeof module==='object')module.exports=api;else root.FirebaseLive=api;
+const api={create:createLive,SYNC_INTERVAL_MS};if(typeof module==='object')module.exports=api;else root.FirebaseLive=api;
 })(globalThis);
