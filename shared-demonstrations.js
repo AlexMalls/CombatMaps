@@ -58,7 +58,7 @@
    let value,text;try{value=normalize(snapshot());text=JSON.stringify(value)}catch(error){onError(error);return}
    const now=clock(),presence=roster();
    // Player highlights already have a session lease. Masters have no roster entry.
-   // RTDB owns the 33 ms write gate; sample locally every ~frame to avoid a second throttle.
+   // RTDB owns the 100 ms write gate; sample locally every ~frame to avoid a second throttle.
    if((!store.liveTransport&&now-last<INTERVAL)||(text===sent&&(store.liveTransport||!value||(value.actorId&&presence)||now-last<HEARTBEAT)))return;
    busy=true;last=now;try{await store.saveDemonstration(id,value,now,presence);sent=text;failures=0;retryAt=0;if(!store.liveTransport)onError(null)}catch(error){failures++;retryAt=now+Math.min(30000,1000*2**failures);paused=['permission-denied','resource-exhausted','failed-precondition'].some(code=>String(error.code||'').endsWith(code));onError(error)}finally{busy=false}
   }
