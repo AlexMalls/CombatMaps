@@ -49,6 +49,43 @@
      return writeProject(tx,current,merged);
     });remember(result);return {project:result.project,revision:result.revision};
    },
+   async updatePlayer(actorId,name,tabId,now){
+    return s.fire.runTransaction(s.db,async tx=>{
+     const ref=part('~movement-requests'),snap=await tx.get(ref);
+     const state=snap.exists()?JSON.parse(snap.data().json):{pending:[],decisions:[]};
+     if(state.removed?.includes(actorId))return false;
+     const players=state.players ||= {};
+     for(const [id,p] of Object.entries(players))if(p.expiresAt<=now)delete players[id];
+     if(name)players[actorId]={name,tabId,expiresAt:now+120000};
+     else if(players[actorId]?.tabId===tabId)delete players[actorId];
+     else return true;
+     writeQueue(tx,ref,state);
+     return true;
+    });
+   },
+   async removePlayer(actorId,tabId){
+    return s.fire.runTransaction(s.db,async tx=>{
+     const ref=part('~movement-requests'),demo=part('~demonstrations');
+     const snap=await tx.get(ref);
+     if(!snap.exists())return;
+     const state=JSON.parse(snap.data().json);
+     if(state.players?.[actorId]?.tabId!==tabId)return;
+     const marks=await tx.get(demo);
+     const ids=state.pending.filter(r=>r.actorId===actorId).map(r=>r.id);
+     const next=movements.decide(state,null,ids,false).state;
+     delete next.players[actorId];
+     next.removed=[...next.removed,actorId].slice(-500);
+     writeQueue(tx,ref,next);
+     if(marks.exists()){
+      const data=JSON.parse(marks.data().json);
+      let changed=false;
+      for(const [key,value] of Object.entries(data)){
+       if(key===tabId||value.actorId===actorId){delete data[key];changed=true;}
+      }
+      if(changed)tx.set(demo,{json:JSON.stringify(data)});
+     }
+    });
+   },
    watchMovementRequests(onChange,onError=()=>{}){
     return s.fire.onSnapshot(part('~movement-requests'),{includeMetadataChanges:true},snapshot=>{if(snapshot.metadata?.hasPendingWrites||snapshot.metadata?.fromCache)return;try{onChange(snapshot.exists()?JSON.parse(snapshot.data().json):{pending:[],decisions:[]})}catch(error){onError(error)}},onError);
    },

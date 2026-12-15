@@ -19,9 +19,9 @@ test('channel groups pointer changes, sends clears, and performs no idle writes'
  let now=10000,current=null,saved=[],notify;const channel=tools.start({id:'pc',clock:()=>now,setTimer:()=>1,clearTimer(){},snapshot:()=>current,render(){},store:{watchDemonstrations(fn){notify=fn;fn({});return()=>{}},async saveDemonstration(id,value,time){saved.push({id,value,time})}}});
  await channel.tick();assert.equal(saved.length,0);
  current=marks();await channel.tick();assert.equal(saved.length,1);
- for(let i=1;i<=9;i++){now+=100;current.ruler.end.col=i;await channel.tick()}assert.equal(saved.length,1);
- now+=100;await channel.tick();assert.equal(saved.length,2);assert.equal(saved[1].value.ruler.end.col,9);
- now+=1000;current=null;await channel.tick();assert.equal(saved.length,3);assert.equal(saved[2].value,null);
+ for(let i=1;i<=2;i++){now+=100;current.ruler.end.col=i;await channel.tick()}assert.equal(saved.length,1);
+ now+=100;await channel.tick();assert.equal(saved.length,2);assert.equal(saved[1].value.ruler.end.col,2);
+ now+=300;current=null;await channel.tick();assert.equal(saved.length,3);assert.equal(saved[2].value,null);
  now+=120000;await channel.tick();assert.equal(saved.length,3);channel.stop();
 });
 test('visible marks renew their expiry once a minute and stop on quota errors',async()=>{

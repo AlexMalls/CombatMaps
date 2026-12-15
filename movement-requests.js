@@ -2,9 +2,9 @@
 (function(root){
  'use strict';
  const clone=value=>JSON.parse(JSON.stringify(value));
- const clean=state=>({pending:state?.pending||[],decisions:state?.decisions||[]});
+ const clean=state=>({players:state?.players||{},removed:state?.removed||[],pending:state?.pending||[],decisions:state?.decisions||[]});
  function group(plan){const groups=new Map();plan.forEach(item=>{const key=item.groupId||Symbol();if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item)});return [...groups.values()]}
- function enqueue(state,requests){const next=clone(clean(state)),known=new Set([...next.pending,...next.decisions].map(x=>x.id));for(const r of requests){if(known.has(r.id))continue;if(!r.id||!r.actorId||!r.sceneId||!Array.isArray(r.moves)||!r.moves.length)throw Error('Pedido de movimento inválido.');next.pending.push(clone(r));known.add(r.id)}if(next.pending.length>100)throw Error('A fila está cheia. Aguarde o Mestre avaliar os pedidos.');return next}
+ function enqueue(state,requests){const next=clone(clean(state)),known=new Set([...next.pending,...next.decisions].map(x=>x.id));for(const r of requests){if(next.removed.includes(r.actorId))throw Error('Sessão encerrada pelo Mestre.');if(known.has(r.id))continue;if(!r.id||!r.actorId||!r.sceneId||!Array.isArray(r.moves)||!r.moves.length)throw Error('Pedido de movimento inválido.');next.pending.push(clone(r));known.add(r.id)}if(next.pending.length>100)throw Error('A fila está cheia. Aguarde o Mestre avaliar os pedidos.');return next}
  const overlap=(a,b)=>a.col<b.col+b.size&&a.col+a.size>b.col&&a.row<b.row+b.size&&a.row+a.size>b.row;
  function valid(scene,r){
   if(!scene||scene.grid.size!==r.gridSize||scene.canvas.width!==r.canvas.width||scene.canvas.height!==r.canvas.height)return false;

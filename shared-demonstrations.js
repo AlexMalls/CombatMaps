@@ -1,7 +1,7 @@
 // Temporary shared annotations. Independent of project persistence and device camera.
 (function(root){
  'use strict';
- const LEASE=90000,HEARTBEAT=60000,INTERVAL=1000;
+ const LEASE=90000,HEARTBEAT=60000,INTERVAL=300;
  function point(p,size=false){if(!p||!Number.isInteger(p.col)||!Number.isInteger(p.row)||Math.abs(p.col)>1e6||Math.abs(p.row)>1e6)throw Error('Coordenadas da demonstração inválidas.');const result={col:p.col,row:p.row};if(size){if(!Number.isInteger(p.size)||p.size<1||p.size>10)throw Error('Tamanho da demonstração inválido.');result.size=p.size}return result;}
  function normalize(value){
   if(!value)return null;
@@ -12,7 +12,7 @@
   let preview=null;if(value.preview){const p=value.preview;if(!['path','line','circle','square','cone'].includes(p.shape))throw Error('Forma inválida.');preview={shape:p.shape,start:point(p.start),end:point(p.end),erase:!!p.erase};}
   const moves=value.moves.map(m=>{if(typeof m.id!=='string'||m.id.length>160||!Number.isInteger(m.number)||m.number<1||m.number>500)throw Error('Movimento inválido.');return {id:m.id,number:m.number,from:point(m.from,true),to:point(m.to,true)}}).sort((a,b)=>a.id.localeCompare(b.id));
   const actorName=typeof value.actorName==='string'?value.actorName.trim().slice(0,32):'';
-  return cells.length||ruler||preview||moves.length?{sceneId:value.sceneId,...(actorName?{actorName}:{}),cells,preview,ruler,moves}:null;
+  return cells.length||ruler||preview||moves.length?{sceneId:value.sceneId,...(actorName?{actorName}:{}),...(typeof value.actorId==="string"?{actorId:value.actorId.slice(0,100)}:{}),cells,preview,ruler,moves}:null;
  }
  function merge(state,id,value,now=Date.now()){
   const result={};for(const [key,entry] of Object.entries(state||{})){if(key===id||!Number.isFinite(entry?.expiresAt)||entry.expiresAt<=now)continue;try{const clean=normalize(entry);if(clean)result[key]={...clean,expiresAt:entry.expiresAt}}catch{}}
@@ -35,7 +35,7 @@
    const now=clock();if(now-last<INTERVAL||(text===sent&&(!value||now-last<HEARTBEAT)))return;
    busy=true;last=now;try{await store.saveDemonstration(id,value,now);sent=text;failures=0;retryAt=0;onError(null)}catch(error){failures++;retryAt=now+Math.min(30000,1000*2**failures);paused=['permission-denied','resource-exhausted','failed-precondition'].some(code=>String(error.code||'').endsWith(code));onError(error)}finally{busy=false}
   }
-  const timer=setTimer(tick,250),online=()=>{paused=false;retryAt=0;tick()};root.addEventListener?.('online',online);
+  const timer=setTimer(tick,100),online=()=>{paused=false;retryAt=0;tick()};root.addEventListener?.('online',online);
   return {tick,stop(){stopped=true;clearTimer(timer);stopWatch();root.removeEventListener?.('online',online);render({},id,clock());/* Expiry handles interrupted connections without an unreliable unload write. */}};
  }
  const api={normalize,merge,visible,start,serverClock,LEASE};if(typeof module==='object')module.exports=api;else root.SharedDemonstrations=api;

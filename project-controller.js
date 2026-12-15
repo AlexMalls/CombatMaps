@@ -58,7 +58,10 @@
   for(const event of ['pointerup','pointercancel','change','click','keyup'])document.addEventListener(event,()=>setTimeout(capture,80),true);
   const timer=setInterval(capture,500);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)capture()});
-  window.addEventListener('online',()=>{if(ready){listen();capture()}else connect()});
+  window.addEventListener('combatmaps-session-ended',()=>{
+   stopped=true;ready=false;generation++;clearInterval(timer);clearTimeout(saveTimer);unsubscribe?.();
+  });
+  window.addEventListener('online',()=>{if(stopped)return;if(ready){listen();capture()}else connect()});
   window.addEventListener('offline',()=>report('error',Error('Sem conexão. O projeto não é salvo neste navegador.')));
   window.addEventListener('pagehide',event=>{if(!event.persisted){stopped=true;clearInterval(timer);clearTimeout(saveTimer);unsubscribe?.();}});
   await connect();return {capture,reload:()=>byId('project-reload').onclick()};

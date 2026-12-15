@@ -1060,6 +1060,14 @@
       left: max(calc(var(--frame-thickness) + var(--space-2)), env(safe-area-inset-left));
       top: max(calc(var(--frame-thickness) + var(--space-2)), env(safe-area-inset-top));
     }
+    #players-menu { z-index:calc(var(--z-controls) + 5); margin-left:calc(var(--grid-trigger-size) + .35rem); width:var(--grid-trigger-size); height:var(--grid-trigger-size); }
+    #players-panel { left:calc(-1 * (var(--grid-trigger-size) + .35rem)); padding:1rem; }
+    #players-panel h2 { font-size:1rem; margin:0 0 .65rem; }
+    #players-list { list-style:none; padding:0; margin:0; }
+    #players-list li { display:flex; align-items:center; gap:.75rem; padding:.5rem 0; border-top:1px solid var(--color-border); }
+    #players-list span { flex:1; overflow-wrap:anywhere; }
+    #players-list button { color:#ffc7bc; padding:.35rem .6rem; min-height:2.25rem; }
+    #players-status { font-size:.85rem; margin:0; }
     .corner-settings--bottom-right {
       right: max(calc(var(--frame-thickness) + var(--space-2)), env(safe-area-inset-right));
       bottom: max(calc(var(--frame-thickness) + var(--space-2)), env(safe-area-inset-bottom));
@@ -1584,6 +1592,19 @@
     </section>
   </aside>
 
+<aside id="players-menu" class="corner-settings corner-settings--top-left" data-master-only hidden inert data-open="false" aria-label="Jogadores">
+    <button id="players-trigger" type="button" class="ui-button--icon corner-settings__trigger" aria-label="Jogadores conectados" aria-expanded="false" aria-controls="players-panel">
+      <svg class="corner-settings__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2Z"/>
+      </svg>
+    </button>
+    <section id="players-panel" class="ui-panel corner-settings__panel" aria-labelledby="players-title" inert>
+      <h2 id="players-title">Jogadores conectados</h2>
+      <ul id="players-list"></ul>
+      <p id="players-status" role="status"></p>
+    </section>
+  </aside>
+
 <aside id="app-settings" class="corner-settings corner-settings--top-left app-settings" data-open="false" aria-label="Configurações do aplicativo">
     <button id="app-settings-trigger" class="ui-button--icon corner-settings__trigger app-settings__trigger" type="button"
       aria-label="Configurações" aria-expanded="false" aria-controls="app-settings-panel">
@@ -1752,6 +1773,7 @@
   </main>
   <dialog id="user-role-dialog" aria-label="Escolher usuário">
     <div class="user-role-actions"><button type="button" data-user-role="master">MESTRE</button><button type="button" data-user-role="player">JOGADOR</button></div>
+    <p id="removed-notice" role="status" hidden>O Mestre encerrou sua sessão.</p>
     <form id="player-profile" hidden>
       <label for="player-name">Nome do jogador</label>
       <input id="player-name" name="nickname" autocomplete="nickname" maxlength="32" required aria-describedby="player-name-help" placeholder="Nome ou apelido">
@@ -5027,7 +5049,14 @@
         }
         function enter(role, playerName = browserPreferences.playerName) {
           clearMovementHistory();
-          browserPreferences = BrowserPreferences.save({ ...browserPreferences, role, playerName });
+          const previous = browserPreferences;
+          browserPreferences = BrowserPreferences.save({ ...previous, role, playerName });
+          if (sessionEnded) { location.reload(); return; }
+          if (role === "master" && previous.role === "player" && previous.playerId) {
+            movementStore?.updatePlayer(previous.playerId, null, demonstrationId, presenceClock()).catch(showPresenceError);
+          }
+          refreshPresence();
+          setPlayersOpen(false);
           syncUserRoleControls(); dialog.close(); document.querySelector("main.workspace").inert = false;
         }
         dialog.addEventListener("cancel", event => event.preventDefault());
@@ -7659,12 +7688,12 @@
         if (!highlightCells.size && !highlightSession && !ruler && !moves.length) return null;
         if (!activeSceneId) ensureWorkspaceScene();
         const origin = getGridOrigin(), at = p => ({ col: Math.floor((p.x - origin.x) / state.size), row: Math.floor((p.y - origin.y) / state.size) });
-        return { sceneId: activeSceneId, actorName: toolAuthor(), cells: [...highlightCells.keys()].map(key => key.split(",").map(Number)),
+        return { sceneId: activeSceneId, actorId: browserPreferences.role === "player" ? browserPreferences.playerId : undefined, actorName: toolAuthor(), cells: [...highlightCells.keys()].map(key => key.split(",").map(Number)),
           preview: highlightSession ? { shape: state.highlightShape || "path", start: at(highlightSession.start), end: at(highlightSession.end), erase: highlightSession.erase } : null,
           ruler: ruler ? { start: { col: ruler.start.col, row: ruler.start.row }, end: { col: ruler.end.col, row: ruler.end.row } } : null, moves };
       }
       function renderSharedDemonstrations(shared, self, now) {
-        const visible = SharedDemonstrations.visible(shared, activeSceneId, self, now), world = getWorldDimensions();
+        const visible = SharedDemonstrations.visible(shared, activeSceneId, self, now).filter(entry => !movementQueue.removed?.includes(entry.actorId)), world = getWorldDimensions();
         const localCells = new Set(highlightCells.keys());
         if (highlightSession) for (const key of highlightSession.preview.keys()) {
           if (highlightSession.erase) localCells.delete(key); else localCells.add(key);
@@ -7725,6 +7754,9 @@
         if (demonstrationChannel) return;
         try {
         const clock = await SharedDemonstrations.serverClock();
+        if (sessionEnded) return;
+        presenceClock = clock;
+        refreshPresence();
         demonstrationChannel = SharedDemonstrations.start({ store, clock, id: demonstrationId, snapshot: snapshotDemonstrations, render: renderSharedDemonstrations,
           onError: error => { const status = document.getElementById("demonstration-sync-state"); status.hidden = !error; status.textContent = error ? `Demonstrações não sincronizadas: ${error.message}` : ""; } });
         window.addEventListener("pagehide", event => { if (!event.persisted) demonstrationChannel.stop(); });
@@ -7744,7 +7776,14 @@
       function startMovementRequests(store) {
         if (movementStore === store) return;
         movementUnsubscribe?.(); movementStore = store;
-        movementUnsubscribe = store.watchMovementRequests(queue => { movementQueue = queue; renderMovementRequests(); }, error => movementMessage(`Movimentos não sincronizados: ${error.message}`));
+        movementUnsubscribe = store.watchMovementRequests(queue => {
+          movementQueue = queue;
+          if (browserPreferences.role === "player" && queue.removed?.includes(browserPreferences.playerId)) {
+            endPlayerSession(); return;
+          }
+          renderPlayers();
+          renderMovementRequests();
+        }, error => movementMessage(`Movimentos não sincronizados: ${error.message}`));
       }
       async function submitPlayerMovement(selectedTokens) {
         if (movementSubmitting || browserPreferences.role !== "player" || !browserPreferences.playerName) return;
@@ -7782,7 +7821,7 @@
       function renderMovementRequests() {
         const pending = movementQueue.pending || [];
         movementPanel.hidden = !isMasterMode() || !pending.length;
-        const key = JSON.stringify([movementQueue, isMasterMode(), movementDeciding, activeSceneId, state.size, getWorldDimensions(), getCameraScale()]);
+        const key = JSON.stringify([pending, movementQueue.decisions, isMasterMode(), movementDeciding, activeSceneId, state.size, getWorldDimensions(), getCameraScale()]);
         if (key === movementQueueKey) return; movementQueueKey = key;
         document.getElementById("movement-request-count").textContent = pending.length;
         movementPanel.querySelectorAll("[data-decide-all]").forEach(b => b.disabled = movementDeciding);
@@ -7815,11 +7854,91 @@
       // Re-render only on changed queue/view state; this timer never reads or writes Firebase.
       window.setInterval(renderMovementRequests, 250);
 
+      const playersMenu = document.getElementById("players-menu");
+      const playersTrigger = document.getElementById("players-trigger");
+      const playersPanel = document.getElementById("players-panel");
+      const playersStatus = document.getElementById("players-status");
+      let sessionEnded = false, presenceClock = Date.now, playersKey = null;
+      function showPresenceError(error) {
+        movementMessage("Falha ao sincronizar jogadores: " + error.message);
+      }
+      async function refreshPresence() {
+        if (!movementStore || sessionEnded || browserPreferences.role !== "player" || !browserPreferences.playerName || !navigator.onLine) return;
+        if (!browserPreferences.playerId) browserPreferences = BrowserPreferences.save({ ...browserPreferences, playerId: uniqueAssetId("player") });
+        const id = browserPreferences.playerId;
+        try {
+          const ok = await movementStore.updatePlayer(id, browserPreferences.playerName, demonstrationId, presenceClock());
+          if (!ok && browserPreferences.role === "player" && browserPreferences.playerId === id) endPlayerSession();
+        } catch (error) { showPresenceError(error); }
+      }
+      function endPlayerSession() {
+        if (sessionEnded) return;
+        sessionEnded = true;
+        browserPreferences = BrowserPreferences.save({ ...browserPreferences, role:null, playerId:undefined });
+        movementUnsubscribe?.();
+        window.dispatchEvent(new Event("combatmaps-session-ended"));
+        demonstrationChannel?.stop();
+        clearInterval(presenceTimer);
+        document.querySelector("main.workspace").inert = true;
+        document.querySelectorAll("dialog[open]").forEach(d => d.close());
+        clearGridHighlights(); finishRulerMeasurement(); clearAllGridPoints(); clearTokenSelection();
+        pendingMovementLayer.replaceChildren(); sharedDemonstrationsLayer.replaceChildren();
+        syncUserRoleControls();
+        openUserRoleDialog();
+        document.getElementById("removed-notice").hidden = false;
+      }
+      function setPlayersOpen(open) {
+        open = open && browserPreferences.role === "master";
+        if (open && state.appSettingsOpen) setAppSettingsOpen(false);
+        playersMenu.dataset.open = String(open);
+        playersTrigger.setAttribute("aria-expanded", String(open));
+        playersPanel.inert = !open;
+        if (open) renderPlayers();
+      }
+      function renderPlayers() {
+        if (browserPreferences.role !== "master" || playersPanel.inert) return;
+        const online = Object.entries(movementQueue.players || {}).filter(([,p]) => p.expiresAt > presenceClock());
+        const key = JSON.stringify(online.map(([id,p]) => [id,p.name,p.tabId]));
+        if (key === playersKey) return;
+        playersKey = key;
+        const list = document.getElementById("players-list");
+        list.replaceChildren();
+        playersStatus.textContent = online.length ? "" : "Nenhum jogador conectado.";
+        for (const [id,player] of online) {
+          const row = document.createElement("li"), label = document.createElement("span"), kick = document.createElement("button");
+          label.textContent = player.name + (online.some(([other,p]) => other !== id && p.name === player.name) ? " · " + id.slice(-6) : "");
+          kick.type = "button"; kick.textContent = "Expulsar";
+          kick.setAttribute("aria-label", "Expulsar " + label.textContent);
+          kick.addEventListener("click", async () => {
+            if (browserPreferences.role !== "master" || !confirm("Expulsar " + label.textContent + " da mesa?")) return;
+            kick.disabled = true;
+            try { await movementStore.removePlayer(id, player.tabId); }
+            catch (error) { playersStatus.textContent = error.message; }
+            finally { kick.disabled = false; }
+          });
+          row.append(label,kick); list.append(row);
+        }
+      }
+      playersTrigger.addEventListener("click", () => setPlayersOpen(playersPanel.inert));
+      playersMenu.addEventListener("keydown", event => {
+        if (event.key === "Escape") { setPlayersOpen(false); playersTrigger.focus(); event.stopPropagation(); }
+      });
+      document.addEventListener("pointerdown", event => {
+        if (!playersPanel.inert && !playersMenu.contains(event.target)) setPlayersOpen(false);
+      }, true);
+      const presenceTimer = setInterval(refreshPresence, 60000);
+      setInterval(renderPlayers, 5000);
+      window.addEventListener("online", refreshPresence);
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden || !browserPreferences.playerId) return;
+        const expires = movementQueue.players?.[browserPreferences.playerId]?.expiresAt || 0;
+        if (expires < presenceClock() + 30000) refreshPresence();
+      });
       let persistencePointerDown = false;
       document.addEventListener("pointerdown", () => { persistencePointerDown = true; }, true);
       ["pointerup", "pointercancel"].forEach(type => document.addEventListener(type, () => { persistencePointerDown = false; }, true));
       window.addEventListener("blur", () => { persistencePointerDown = false; });
-      const bridge = { prepareImport: prepareImportedProject, startDemonstrations: startSharedDemonstrations, snapshot: snapshotProject, restore: restoreProject, update: applyRealtimeProject, empty: emptyProject, canReceive: () => !tokenTemplateEditor.open && !sceneEditor.open && !document.getElementById("status-editor").open, stable: () => !state.isMoving && !persistencePointerDown, setLoading: loading => { workspaceLayers.inert = loading; assetExplorer.inert = loading; tokenDock.inert = loading || !state.tokenDockOpen; sceneDock.inert = loading || !state.sceneDockOpen; } };
+      const bridge = { prepareImport: prepareImportedProject, startDemonstrations: startSharedDemonstrations, snapshot: snapshotProject, restore: restoreProject, update: applyRealtimeProject, empty: emptyProject, canReceive: () => !tokenTemplateEditor.open && !sceneEditor.open && !document.getElementById("status-editor").open, stable: () => !sessionEnded && !state.isMoving && !persistencePointerDown, setLoading: loading => { workspaceLayers.inert = loading; assetExplorer.inert = loading; tokenDock.inert = loading || !state.tokenDockOpen; sceneDock.inert = loading || !state.sceneDockOpen; } };
       initializeUserRole();
       ProjectController.start(bridge).catch(error => { document.getElementById("project-save-state").textContent = `Não foi possível recuperar o projeto: ${error.message}`; });
 
