@@ -1,7 +1,7 @@
 // Staging adapter: ephemeral Firebase RTDB transport. No heartbeat or global document writes.
 (function(root){
 'use strict';
-const SYNC_INTERVAL_MS=33;
+const SYNC_INTERVAL_MS=100;
 function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}){
   const base='combatmaps/v2', ref=path=>sdk.ref(db,path);
   const live=ref(base+'/live'), removed=ref(base+'/removed');
