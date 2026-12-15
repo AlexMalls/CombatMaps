@@ -13,6 +13,28 @@ service cloud.firestore {
         && request.resource.data.keys.size() <= 400;
       allow delete: if false;
 
+      match /masters/{uid} {
+        allow read: if request.auth != null && request.auth.uid == uid;
+        allow write: if false;
+      }
+
+      // Hybrid receipts are immutable and only authorized masters can create them.
+      match /movementReceipts/{id} {
+        function master() {
+          return request.auth != null &&
+            exists(/databases/$(database)/documents/projects/main/masters/$(request.auth.uid));
+        }
+        allow read: if master();
+        allow create: if master()
+          && request.resource.data.keys().hasOnly(['id','actorId','status','reason','decidedAt'])
+          && request.resource.data.id == id
+          && request.resource.data.actorId is string
+          && request.resource.data.status in ['accepted','rejected']
+          && request.resource.data.reason is string
+          && request.resource.data.decidedAt == request.time;
+        allow update, delete: if false;
+      }
+
       match /parts/{part} {
         allow read: if true;
         allow create, update: if request.resource.data.keys().hasOnly(['json'])
