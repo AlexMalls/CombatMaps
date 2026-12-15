@@ -588,6 +588,12 @@
 
     /* LAYER DE INTERAÇÃO — laço livre para seleção múltipla de tokens. */
     /* Medição: camada de tela independente da câmera e dos objetos do mapa. */
+    .tool-author {
+      position:absolute; pointer-events:none; transform:translate(-50%,-100%) scale(var(--name-scale));
+      transform-origin:bottom center; padding:3px 8px; border-radius:10px; border:1px solid #acd6c699;
+      background:#102725ed; color:#effff9; font:600 12px/1.2 system-ui; white-space:nowrap;
+      box-shadow:0 2px 5px #0005; z-index:7; max-width:190px; overflow:hidden; text-overflow:ellipsis;
+    }
     .grid-highlight-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 6; overflow: hidden; pointer-events: none; }
     .grid-highlight-cell { fill: var(--color-highlight-soft); stroke: url(#grid-highlight-spectrum); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
     .grid-highlight-value[data-active="false"] { visibility: hidden; }
@@ -2017,7 +2023,7 @@
       const rulerGradient = document.getElementById("ruler-spectrum");
       const rulerLabel = document.getElementById("ruler-value");
       const rulerNumberFormat = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
-      let rulerSession = null;
+      let rulerSession = null, recentRuler = null;
       let rulerFrame = 0;
       const highlightCellsLayer = document.getElementById("grid-highlight-cells");
       const highlightGuide = document.getElementById("grid-highlight-guide");
@@ -3762,6 +3768,10 @@
         }
         if (event.cancelable) event.preventDefault();
         event.stopImmediatePropagation();
+        if (rulerSession && event.type === "pointerup" && ownsRulerPointer(event) &&
+            (rulerSession.start.col !== rulerSession.end.col || rulerSession.start.row !== rulerSession.end.row)) {
+          recentRuler = { ...rulerSession, sceneId: activeSceneId, until: performance.now() + 1300 };
+        } else if (event.type === "pointerdown" || event.key === "Escape") recentRuler = null;
         dispatchRulerInput(event);
         dispatchHighlightInput(event);
       }
@@ -7592,22 +7602,74 @@
       sharedDemonstrationsLayer.setAttribute("aria-hidden", "true");
       workspaceLayers.append(sharedDemonstrationsLayer);
       let demonstrationRenderKey = "";
+      function toolAuthor() {
+        return browserPreferences.role === "master" ? "Mestre" : browserPreferences.playerName || "Jogador";
+      }
+      function addToolAuthor(host, name, point, tool, occupied) {
+        const badge = document.createElement("span");
+        badge.className = "tool-author";
+        badge.dataset.toolAuthor = tool;
+        badge.textContent = name;
+        badge.dir = "auto";
+        const scale = getCameraScale(), world = getWorldDimensions();
+        const width = world.width * scale, height = world.height * scale;
+        const half = Math.min(95, 10 + name.length * 4.5, width / 2);
+        const x = clamp(point.x * scale, half, width - half);
+        let y = point.y * scale - 12;
+        if (y < 24) y = point.y * scale + 36;
+        y = Math.min(y, height - 2);
+        const overlaps = top => occupied.some(b => Math.abs(b.x - x) < half + b.half && Math.abs(b.y - top) < 25);
+        const base = y;
+        while (y > 25 && overlaps(y)) y -= 25;
+        if (y < 23 || overlaps(y)) {
+          y = base;
+          while (y + 25 < height && overlaps(y)) y += 25;
+        }
+        occupied.push({x, y, half});
+        badge.style.setProperty("--name-scale", 1 / scale);
+        badge.style.left = x / scale + "px";
+        badge.style.top = y / scale + "px";
+        host.append(badge);
+      }
+      function labelHighlightAreas(host, name, cells, occupied) {
+        // One label per connected patch, not per square.
+        const remaining = new Set(cells.keys()), origin = getGridOrigin();
+        for (const key of remaining) {
+          const stack = [key]; remaining.delete(key);
+          let top = Infinity, col = 0;
+          while (stack.length) {
+            const [x,y] = stack.pop().split(",").map(Number);
+            if (y < top || (y === top && x < col)) { top = y; col = x; }
+            for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+              const adjacent = (x + dx) + "," + (y + dy);
+              if (remaining.delete(adjacent)) stack.push(adjacent);
+            }
+          }
+          addToolAuthor(host, name, {x:origin.x + (col + .5)*state.size, y:origin.y + top*state.size}, "highlight", occupied);
+          if (occupied.length >= 100) break;
+        }
+      }
       function snapshotDemonstrations() {
         const order = getSelectionReferenceOrder();
         const moves = gridPointMarkers.flatMap((marker, index) => {
           const selectionIndex = marker.selectionIndex ?? index, token = order[selectionIndex];
           return token ? [{ id: getTokenInfo(token).id, number: selectionIndex + 1, from: getTokenGridState(token), to: { col: marker.col, row: marker.row, size: marker.size } }] : [];
         });
-        if (!highlightCells.size && !highlightSession && !rulerSession && !moves.length) return null;
+        const ruler = rulerSession || (recentRuler?.sceneId === activeSceneId && recentRuler.until > performance.now() ? recentRuler : null);
+        if (!highlightCells.size && !highlightSession && !ruler && !moves.length) return null;
         if (!activeSceneId) ensureWorkspaceScene();
         const origin = getGridOrigin(), at = p => ({ col: Math.floor((p.x - origin.x) / state.size), row: Math.floor((p.y - origin.y) / state.size) });
-        return { sceneId: activeSceneId, cells: [...highlightCells.keys()].map(key => key.split(",").map(Number)),
+        return { sceneId: activeSceneId, actorName: toolAuthor(), cells: [...highlightCells.keys()].map(key => key.split(",").map(Number)),
           preview: highlightSession ? { shape: state.highlightShape || "path", start: at(highlightSession.start), end: at(highlightSession.end), erase: highlightSession.erase } : null,
-          ruler: rulerSession ? { start: { col: rulerSession.start.col, row: rulerSession.start.row }, end: { col: rulerSession.end.col, row: rulerSession.end.row } } : null, moves };
+          ruler: ruler ? { start: { col: ruler.start.col, row: ruler.start.row }, end: { col: ruler.end.col, row: ruler.end.row } } : null, moves };
       }
       function renderSharedDemonstrations(shared, self, now) {
         const visible = SharedDemonstrations.visible(shared, activeSceneId, self, now), world = getWorldDimensions();
-        const key = JSON.stringify([visible, activeSceneId, world, state.size, state.distance, getCameraScale()]);
+        const localCells = new Set(highlightCells.keys());
+        if (highlightSession) for (const key of highlightSession.preview.keys()) {
+          if (highlightSession.erase) localCells.delete(key); else localCells.add(key);
+        }
+        const key = JSON.stringify([visible, activeSceneId, world, state.size, state.distance, getCameraScale(), toolAuthor(), [...localCells], rulerSession?.start]);
         if (key === demonstrationRenderKey) return;
         demonstrationRenderKey = key;
         sharedDemonstrationsLayer.replaceChildren();
@@ -7615,6 +7677,9 @@
         const origin = getGridOrigin(), cell = state.size, scale = getCameraScale();
         const center = p => ({ x: origin.x + (p.col + .5) * cell, y: origin.y + (p.row + .5) * cell });
         const bounds = { minCol: Math.ceil(-origin.x / cell), maxCol: Math.floor((world.width - origin.x) / cell) - 1, minRow: Math.ceil(-origin.y / cell), maxRow: Math.floor((world.height - origin.y) / cell) - 1 };
+        const occupied = [];
+        if (rulerSession) addToolAuthor(sharedDemonstrationsLayer, toolAuthor(), rulerSession.start, "ruler", occupied);
+        labelHighlightAreas(sharedDemonstrationsLayer, toolAuthor(), localCells, occupied);
         for (const entry of visible) {
           const group = document.createElement("div"); group.dataset.demonstrationOwner = entry.id; sharedDemonstrationsLayer.append(group);
           const svg = svgNode("svg", { width: world.width, height: world.height });
@@ -7626,6 +7691,9 @@
             previewArea.cells.forEach(p => { const key = `${p.col},${p.row}`; if (entry.preview.erase) cells.delete(key); else cells.set(key, p); });
           }
           for (const p of cells.values()) if (p.col >= bounds.minCol && p.col <= bounds.maxCol && p.row >= bounds.minRow && p.row <= bounds.maxRow) svg.append(createHighlightCell(p.col, p.row));
+          const author = entry.actorName || "Jogador " + entry.id.slice(-6).toUpperCase();
+          labelHighlightAreas(group, author, cells, occupied);
+          if (entry.ruler) addToolAuthor(group, author, center(entry.ruler.start), "ruler", occupied);
           const line = (start, end, className) => { const node = svgNode("line", { x1: start.x, y1: start.y, x2: end.x, y2: end.y, class: className }); svg.append(node); return node; };
           const label = (x, y, text, className) => { const node = svgNode("text", { x, y, "text-anchor": "middle", "dominant-baseline": "middle", class: className, "data-active": "true" }); node.style.fontSize = `${15 / scale}px`; node.textContent = text; svg.append(node); };
           if (entry.preview) {

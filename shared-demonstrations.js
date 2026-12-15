@@ -11,7 +11,8 @@
   const ruler=value.ruler?{start:point(value.ruler.start),end:point(value.ruler.end)}:null;
   let preview=null;if(value.preview){const p=value.preview;if(!['path','line','circle','square','cone'].includes(p.shape))throw Error('Forma inválida.');preview={shape:p.shape,start:point(p.start),end:point(p.end),erase:!!p.erase};}
   const moves=value.moves.map(m=>{if(typeof m.id!=='string'||m.id.length>160||!Number.isInteger(m.number)||m.number<1||m.number>500)throw Error('Movimento inválido.');return {id:m.id,number:m.number,from:point(m.from,true),to:point(m.to,true)}}).sort((a,b)=>a.id.localeCompare(b.id));
-  return cells.length||ruler||preview||moves.length?{sceneId:value.sceneId,cells,preview,ruler,moves}:null;
+  const actorName=typeof value.actorName==='string'?value.actorName.trim().slice(0,32):'';
+  return cells.length||ruler||preview||moves.length?{sceneId:value.sceneId,...(actorName?{actorName}:{}),cells,preview,ruler,moves}:null;
  }
  function merge(state,id,value,now=Date.now()){
   const result={};for(const [key,entry] of Object.entries(state||{})){if(key===id||!Number.isFinite(entry?.expiresAt)||entry.expiresAt<=now)continue;try{const clean=normalize(entry);if(clean)result[key]={...clean,expiresAt:entry.expiresAt}}catch{}}
