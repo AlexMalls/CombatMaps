@@ -12,11 +12,13 @@
    const hybrid=root.CombatMapsHybridConfig,enabled=hybrid?.enabled===true;
    if(enabled&&!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)\/?$/.test(hybrid.databaseURL||''))throw Error('Informe a URL exata do Realtime Database de teste.');
    const [app,fire,authSDK,liveSDK]=await Promise.all(['app','firestore',...(enabled?['auth','database']:[])].map(name=>import(`https://www.gstatic.com/firebasejs/12.19.0/firebase-${name}.js`)));
-   const instance=app.initializeApp(enabled?{...config,databaseURL:hybrid.databaseURL}:config);
-   const db=fire.initializeFirestore(instance,{localCache:fire.memoryLocalCache()});
-   if(!enabled)return {fire,db};
+   const selected=enabled&&hybrid.firebaseConfig?hybrid.firebaseConfig:config;
+   const instance=app.initializeApp(enabled?{...selected,databaseURL:hybrid.databaseURL}:selected);
+   if(!enabled)return {fire,db:fire.initializeFirestore(instance,{localCache:fire.memoryLocalCache()})};
    const auth=authSDK.getAuth(instance);await auth.authStateReady();
    const user=auth.currentUser||(await authSDK.signInAnonymously(auth)).user;
+   const db=fire.initializeFirestore(instance,{localCache:fire.memoryLocalCache()});
+   console.info('[CombatMaps staging] UID da sessão:',user.uid);
    return {fire,db,live:{sdk:liveSDK,db:liveSDK.getDatabase(instance,hybrid.databaseURL),uid:user.uid}};
   })().catch(error=>{sdk=null;throw error;});
   return sdk;
@@ -26,14 +28,14 @@
   const meta=s.fire.doc(s.db,'projects','main'),part=key=>s.fire.doc(s.db,'projects','main','parts',key);
   async function read(tx,head){const values=await Promise.all((head.keys||[]).map(async key=>{const item=await tx.get(part(key));if(!item.exists())throw Error('Projeto incompleto no banco.');return [key,rt.decodePart(item.data().json).text]}));const plain=Object.fromEntries(values);return {parts:plain,project:codec.validateProject(codec.joinProject(plain)),revision:head.revision};}
   function remember(result){if(result.revision>=revision){parts=result.parts;project=result.project;revision=result.revision;}}
-  function writeProject(tx,current,merged){
+  function writeProject(tx,current,merged,maxParts=400){
      const next=codec.partitionProject(merged),before=current.project?rt.shared(current.project):null;
      if(before){for(const group of ['meta','types','statuses','scenes','maps']){
       const value=p=>group==='meta'?{version:p.version,activeSceneId:p.activeSceneId,settings:p.settings}:p[group];
       if(JSON.stringify(value(before))===JSON.stringify(value(merged))){for(const key of Object.keys(next))if(key.startsWith(group+'~'))delete next[key];for(const [key,text] of Object.entries(current.parts))if(key.startsWith(group+'~'))next[key]=text;}
      }}
      const changed=codec.diffParts(current.parts,next);if(!changed.length)return {...current,project:merged};
-     if(changed.length>400)throw Error('Projeto grande demais para uma gravação.');
+     if(changed.length>maxParts)throw Error('Projeto grande demais para uma gravação.');
      const nextRevision=current.revision+1,encoded=new Map(changed.filter(key=>key in next).map(key=>[key,rt.encodePart(next[key],nextRevision)]));
      if([...encoded.values()].reduce((sum,text)=>sum+new TextEncoder().encode(text).length,0)>8000000)throw Error('Alteração excede o limite de gravação.');
      for(const key of changed){if(key in next)tx.set(part(key),{json:encoded.get(key)});else tx.delete(part(key));}
@@ -119,7 +121,7 @@
       if(head.exists())current=head.data().revision===revision&&project?{parts,project,revision}:await read(tx,head.data());
      }
      const decision=movements.decide({pending,decisions:[]},current.project,pending.map(r=>r.id),accept);
-     const saved=accept&&decision.project?writeProject(tx,current,codec.validateProject(decision.project)):null;
+     const saved=accept&&decision.project?writeProject(tx,current,codec.validateProject(decision.project),Math.min(400,499-pending.length)):null;
      for(const d of decision.state.decisions){
       tx.set(receipt(d.id),{...d,decidedAt:s.fire.serverTimestamp()});
       existing.set(d.id,d);
