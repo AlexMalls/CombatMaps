@@ -2,7 +2,7 @@
 async function runTests(FirebaseLive,SharedDemonstrations){
   const assert=(condition,message)=>{if(!condition)throw Error(message);};
   const interval=FirebaseLive.SYNC_INTERVAL_MS;
-  assert(interval===33,'RTDB target interval is 33 ms');
+  assert(interval===100,'RTDB target interval is 100 ms');
   const db={}, watchers=[], disconnects=new Map(), operations=[], timers=new Map();
   let counter=0,now=0,tid=0;
   const clone=v=>v==null?null:JSON.parse(JSON.stringify(v));
@@ -41,12 +41,12 @@ async function runTests(FirebaseLive,SharedDemonstrations){
   assert(change.kind==='update'&&Object.keys(change.value).length===1&&change.value['annotation/cells/2,0']===true,'coalesced one-cell delta');
   const lastWrite=operations.length;
   players[0].publish({...base,cells:[[0,0],[3,0]]});await advance(10);
-  assert(operations.length===lastWrite,'no write before 33 ms');
-  players[0].publish({...base,cells:[[0,0],[4,0]]});await advance(22);
-  assert(operations.length===lastWrite,'no write at 32 ms');
+  assert(operations.length===lastWrite,'no write before 100 ms');
+  players[0].publish({...base,cells:[[0,0],[4,0]]});await advance(interval-11);
+  assert(operations.length===lastWrite,'no write at 99 ms');
   await advance(1);
-  assert(operations.length===lastWrite+1,'one write at 33 ms');
-  assert(operations.at(-1).at-change.at===33,'precise throttle');
+  assert(operations.length===lastWrite+1,'one write at 100 ms');
+  assert(operations.at(-1).at-change.at===interval,'precise throttle');
   assert(operations.at(-1).value['annotation/cells/4,0']===true&&!('annotation/cells/3,0' in operations.at(-1).value),'coalesced latest frame');
   const disconnect=(uid)=>{for(const w of watchers)if(w.owner===uid&&w.path==='.info/connected')w.callback({val:()=>false});for(const [path,owner] of [...disconnects])if(owner===uid){put(path,null);disconnects.delete(path);}notify();};
   disconnect('p1');await advance(0);
