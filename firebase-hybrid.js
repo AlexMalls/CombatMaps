@@ -4,8 +4,8 @@
 'use strict';
 function wrap(legacy,{sdk,db,uid},tabId){
   let liveState={players:{},demonstrations:{},removed:[]}, queue={pending:[],decisions:[]};
-  const rosterListeners=new Set(),demoListeners=new Set(),errors=new Set();
-  const report=error=>{for(const listener of errors)listener(error);};
+  const rosterListeners=new Set(),demoListeners=new Set(),errors=new Set(),queueErrors=new Set();
+  const report=error=>{for(const listener of errors)listener(error);if(error)for(const listener of queueErrors)listener(error);};
   const combined=()=>({...queue,players:liveState.players,removed:[...new Set([...(queue.removed||[]),...liveState.removed])]});
   const rosterChanged=()=>{for(const listener of rosterListeners)listener(combined());};
   const adapter=root.FirebaseLive.create({sdk,db,uid,tabId,normalize:root.SharedDemonstrations.normalize,onError:report});
@@ -17,8 +17,8 @@ function wrap(legacy,{sdk,db,uid},tabId){
     async updatePlayer(actorId,name){if(adapter.kicked)return false;adapter.setProfile(name?{role:'player',name}:null);return true;},
     watchMovementRequests(onChange,onError=()=>{}){
       rosterListeners.add(onChange);
-      errors.add(onError);onChange(combined());
-      return()=>{rosterListeners.delete(onChange);errors.delete(onError);};
+      queueErrors.add(onError);onChange(combined());
+      return()=>{rosterListeners.delete(onChange);queueErrors.delete(onError);};
     },
     watchDemonstrations(onChange,onError=()=>{}){
       demoListeners.add(onChange);errors.add(onError);onChange(liveState.demonstrations);
@@ -37,7 +37,7 @@ function wrap(legacy,{sdk,db,uid},tabId){
       await adapter.kick(player.owner,targetTab);
       await requestTransport.rejectSession(player.owner,targetTab);
     },
-    stopLive(){stopQueue();requestTransport.stop();unwatch();adapter.stop();rosterListeners.clear();demoListeners.clear();errors.clear();}
+    stopLive(){stopQueue();requestTransport.stop();unwatch();adapter.stop();rosterListeners.clear();demoListeners.clear();errors.clear();queueErrors.clear();}
   };
 }
 root.FirebaseHybrid={wrap};
