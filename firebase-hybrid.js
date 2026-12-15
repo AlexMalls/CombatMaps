@@ -1,5 +1,5 @@
-// Phase 1: RTDB presence, annotations and kicks. The existing Firestore queue
-// intentionally remains authoritative until cross-database approvals are implemented.
+// RTDB presence, annotations, kicks and pending movement requests.
+// Firestore remains authoritative for the permanent project and approval receipts.
 (function(root){
 'use strict';
 function wrap(legacy,{sdk,db,uid},tabId){
@@ -10,15 +10,15 @@ function wrap(legacy,{sdk,db,uid},tabId){
   const rosterChanged=()=>{for(const listener of rosterListeners)listener(combined());};
   const adapter=root.FirebaseLive.create({sdk,db,uid,tabId,normalize:root.SharedDemonstrations.normalize,onError:report});
   const unwatch=adapter.watch(next=>{liveState=next;rosterChanged();for(const listener of demoListeners)listener(next.demonstrations);});
-  let queueStop=null;
+  const requestTransport=root.FirebaseRequests.create({sdk,db,uid,tabId,finalize:(items,accept)=>legacy.finalizeHybridRequests(items,accept),onError:report});
+  const stopQueue=requestTransport.watch(next=>{queue=next;rosterChanged();});
   return {...legacy,liveTransport:true,actorId:adapter.actorId,
     setLiveProfile(role,name){adapter.setProfile(role==='master'||(role==='player'&&name)?{role,name}:null);},
     async updatePlayer(actorId,name){if(adapter.kicked)return false;adapter.setProfile(name?{role:'player',name}:null);return true;},
     watchMovementRequests(onChange,onError=()=>{}){
       rosterListeners.add(onChange);
-      if(!queueStop)queueStop=legacy.watchMovementRequests(next=>{queue=next;rosterChanged();},onError);
-      onChange(combined());
-      return()=>{rosterListeners.delete(onChange);if(!rosterListeners.size){queueStop?.();queueStop=null;}};
+      errors.add(onError);onChange(combined());
+      return()=>{rosterListeners.delete(onChange);errors.delete(onError);};
     },
     watchDemonstrations(onChange,onError=()=>{}){
       demoListeners.add(onChange);errors.add(onError);onChange(liveState.demonstrations);
@@ -28,15 +28,16 @@ function wrap(legacy,{sdk,db,uid},tabId){
     async submitMovementRequests(requests){
       if(adapter.kicked||!adapter.connected)throw Error('Sessão offline ou encerrada.');
       if(requests.some(r=>r.actorId!==adapter.actorId))throw Error('Identidade de sessão inválida.');
-      return legacy.submitMovementRequests(requests);
+      return requestTransport.submit(requests);
     },
+    async decideMovementRequests(ids,accept){return requestTransport.decide(ids,accept);},
     async removePlayer(actorId,targetTab){
       const player=liveState.players[actorId];
       if(!player||player.tabId!==targetTab)return;
       await adapter.kick(player.owner,targetTab);
-      await legacy.removeHybridPlayer(actorId);
+      await requestTransport.rejectSession(player.owner,targetTab);
     },
-    stopLive(){queueStop?.();queueStop=null;unwatch();adapter.stop();rosterListeners.clear();demoListeners.clear();errors.clear();}
+    stopLive(){stopQueue();requestTransport.stop();unwatch();adapter.stop();rosterListeners.clear();demoListeners.clear();errors.clear();}
   };
 }
 root.FirebaseHybrid={wrap};
