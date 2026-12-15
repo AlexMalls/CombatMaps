@@ -58,8 +58,8 @@
    let value,text;try{value=normalize(snapshot());text=JSON.stringify(value)}catch(error){onError(error);return}
    const now=clock(),presence=roster();
    // Player highlights already have a session lease. Masters have no roster entry.
-   if(now-last<INTERVAL||(text===sent&&(!value||(value.actorId&&presence)||now-last<HEARTBEAT)))return;
-   busy=true;last=now;try{await store.saveDemonstration(id,value,now,presence);sent=text;failures=0;retryAt=0;onError(null)}catch(error){failures++;retryAt=now+Math.min(30000,1000*2**failures);paused=['permission-denied','resource-exhausted','failed-precondition'].some(code=>String(error.code||'').endsWith(code));onError(error)}finally{busy=false}
+   if(now-last<INTERVAL||(text===sent&&(store.liveTransport||!value||(value.actorId&&presence)||now-last<HEARTBEAT)))return;
+   busy=true;last=now;try{await store.saveDemonstration(id,value,now,presence);sent=text;failures=0;retryAt=0;if(!store.liveTransport)onError(null)}catch(error){failures++;retryAt=now+Math.min(30000,1000*2**failures);paused=['permission-denied','resource-exhausted','failed-precondition'].some(code=>String(error.code||'').endsWith(code));onError(error)}finally{busy=false}
   }
   const timer=setTimer(tick,50),online=()=>{paused=false;retryAt=0;tick()};root.addEventListener?.('online',online);
   return {tick,stop(){stopped=true;clearTimer(timer);stopWatch();root.removeEventListener?.('online',online);render({},id,clock());/* Expiry handles interrupted connections without an unreliable unload write. */}};
