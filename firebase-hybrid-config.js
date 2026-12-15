@@ -1,2 +1,3 @@
-// Staging only. Use the exact database URL from Firebase Console and enable Anonymous Auth.
-globalThis.CombatMapsHybridConfig = Object.freeze({ enabled: false, databaseURL: "" });
+// Staging only: set the exact RTDB URL and a separate Firebase web config for the first cloud test.
+// Never enable on the published site before authorization, rules and quota tests pass.
+globalThis.CombatMapsHybridConfig = Object.freeze({ enabled: false, databaseURL: "", firebaseConfig: null });
