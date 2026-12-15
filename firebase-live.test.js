@@ -29,10 +29,10 @@ async function runTests(FirebaseLive,SharedDemonstrations){
   assert(Object.keys(states.master.players).length===6,'six players present');
   assert(operations.filter(x=>x.kind==='onDisconnect').length===7,'one disconnect hook per connection');
   const base={sceneId:'scene',cells:[[0,0]],moves:[],ruler:null,preview:null};
-  players.forEach((p,i)=>p.publish({...base,cells:[[i,0]]}));await advance(150);
-  assert(Object.keys(states.master.demonstrations).length===6,'six concurrent annotations');
+  players.forEach((p,i)=>p.publish({...base,cells:[[i,0]]}));master.publish(base);await advance(150);
+  assert(Object.keys(states.master.demonstrations).length===7,'six concurrent annotations');
   const before=operations.length;
-  for(let i=0;i<100;i++){players.forEach((p,j)=>p.publish({...base,cells:[[j,0]]}));await advance(150);}
+  for(let i=0;i<800;i++){players.forEach((p,j)=>p.publish({...base,cells:[[j,0]]}));master.publish(base);await advance(150);}
   assert(operations.length===before,'stationary annotations caused zero operations');
   players[0].publish({...base,cells:[[0,0],[1,0]]});players[0].publish({...base,cells:[[0,0],[2,0]]});await advance(150);
   const change=operations.at(-1);
@@ -47,6 +47,6 @@ async function runTests(FirebaseLive,SharedDemonstrations){
   const kickedCount=operations.length;players[2].publish({...base,cells:[[99,99]]});await advance(150);
   assert(operations.length===kickedCount,'kicked client no longer publishes');
   assert(!errors.length,'no adapter errors');
-  return {clients:7,players:6,stationaryTicks:100,stationaryWrites:0,cellDelta:change.value,disconnect:true,reconnect:true,kick:true,operations:operations.length};
+  return {clients:7,players:6,stationaryTicks:800,stationaryWrites:0,cellDelta:change.value,disconnect:true,reconnect:true,kick:true,operations:operations.length};
 }
 runTests(require('./firebase-live.js'),require('./shared-demonstrations.js')).then(console.log,error=>{console.error(error);process.exitCode=1;});
