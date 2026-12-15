@@ -1945,9 +1945,12 @@
   <script src="browser-preferences.js"></script>
   <script src="project-store.js"></script>
   <script src="realtime-project.js"></script>
-  <script src="shared-demonstrations.js?v=presence2"></script>
+  <script src="shared-demonstrations.js?v=hybrid1"></script>
   <script src="movement-requests.js"></script>
-  <script src="firebase-project.js?v=presence2"></script>
+  <script src="firebase-hybrid-config.js?v=hybrid1"></script>
+  <script src="firebase-live.js?v=hybrid1"></script>
+  <script src="firebase-hybrid.js?v=hybrid1"></script>
+  <script src="firebase-project.js?v=hybrid1"></script>
   <script src="project-controller.js"></script>
   <script src="command-bar.js"></script>
   <script src="grid-area-tools.js"></script>
@@ -5052,7 +5055,7 @@
           const previous = browserPreferences;
           browserPreferences = BrowserPreferences.save({ ...previous, role, playerName });
           if (sessionEnded) { location.reload(); return; }
-          if (role === "master" && previous.role === "player" && previous.playerId) {
+          if (!movementStore?.liveTransport && role === "master" && previous.role === "player" && previous.playerId) {
             movementStore?.updatePlayer(previous.playerId, null, demonstrationId, presenceClock()).catch(showPresenceError);
           }
           refreshPresence();
@@ -7750,16 +7753,18 @@
         }
       }
       async function startSharedDemonstrations(store) {
-        startMovementRequests(store);
         if (demonstrationChannel) return;
         try {
-        const clock = await SharedDemonstrations.serverClock();
+        store = store.enableLive ? store.enableLive(demonstrationId) : store;
+        startMovementRequests(store);
+        if (!store.liveTransport && !presenceTimer) presenceTimer = setInterval(refreshPresence, 60000);
+        const clock = store.liveTransport ? Date.now : await SharedDemonstrations.serverClock();
         if (sessionEnded) return;
         presenceClock = clock;
         refreshPresence();
         demonstrationChannel = SharedDemonstrations.start({ store, clock, id: demonstrationId, roster: () => movementQueue, snapshot: snapshotDemonstrations, render: renderSharedDemonstrations,
           onError: error => { const status = document.getElementById("demonstration-sync-state"); status.hidden = !error; status.textContent = error ? `Demonstrações não sincronizadas: ${error.message}` : ""; } });
-        window.addEventListener("pagehide", event => { if (!event.persisted) demonstrationChannel.stop(); });
+        window.addEventListener("pagehide", event => { if (!event.persisted) { demonstrationChannel.stop(); store.stopLive?.(); } });
         } catch (error) { const status = document.getElementById("demonstration-sync-state"); status.hidden = false; status.textContent = `Demonstrações não sincronizadas: ${error.message}`; }
       }
 
@@ -7863,7 +7868,13 @@
         movementMessage("Falha ao sincronizar jogadores: " + error.message);
       }
       async function refreshPresence() {
-        if (!movementStore || sessionEnded || browserPreferences.role !== "player" || !browserPreferences.playerName || !navigator.onLine) return;
+        if (!movementStore || sessionEnded) return;
+        if (movementStore.liveTransport) {
+          if (browserPreferences.role === "player") browserPreferences = BrowserPreferences.save({ ...browserPreferences, playerId: movementStore.actorId });
+          movementStore.setLiveProfile(browserPreferences.role, browserPreferences.playerName);
+          return;
+        }
+        if (browserPreferences.role !== "player" || !browserPreferences.playerName || !navigator.onLine) return;
         if (!browserPreferences.playerId) browserPreferences = BrowserPreferences.save({ ...browserPreferences, playerId: uniqueAssetId("player") });
         const id = browserPreferences.playerId;
         try {
@@ -7878,6 +7889,7 @@
         movementUnsubscribe?.();
         window.dispatchEvent(new Event("combatmaps-session-ended"));
         demonstrationChannel?.stop();
+        movementStore?.stopLive?.();
         clearInterval(presenceTimer);
         document.querySelector("main.workspace").inert = true;
         document.querySelectorAll("dialog[open]").forEach(d => d.close());
@@ -7926,11 +7938,11 @@
       document.addEventListener("pointerdown", event => {
         if (!playersPanel.inert && !playersMenu.contains(event.target)) setPlayersOpen(false);
       }, true);
-      const presenceTimer = setInterval(refreshPresence, 60000);
+      let presenceTimer = null;
       setInterval(renderPlayers, 5000);
-      window.addEventListener("online", refreshPresence);
+      window.addEventListener("online", () => { if (!movementStore?.liveTransport) refreshPresence(); });
       document.addEventListener("visibilitychange", () => {
-        if (document.hidden || !browserPreferences.playerId) return;
+        if (movementStore?.liveTransport || document.hidden || !browserPreferences.playerId) return;
         const expires = movementQueue.players?.[browserPreferences.playerId]?.expiresAt || 0;
         if (expires < presenceClock() + 30000) refreshPresence();
       });
