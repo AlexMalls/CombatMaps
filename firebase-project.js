@@ -7,7 +7,20 @@
  const movements=root.MovementRequests||(typeof module==='object'?require('./movement-requests.js'):null);
  const config={apiKey:'AIzaSyCwQEiGG-6Wk9mYsB6gxkDo42vblwYOhT8',authDomain:'combatmaps-5f734.firebaseapp.com',projectId:'combatmaps-5f734',appId:'1:851486436173:web:b8e5d01344b32137106504'};
  let sdk;
- async function initialize(){if(!sdk)sdk=Promise.all(['app','firestore'].map(name=>import(`https://www.gstatic.com/firebasejs/12.19.0/firebase-${name}.js`))).then(([app,fire])=>{const instance=app.initializeApp(config);return {fire,db:fire.initializeFirestore(instance,{localCache:fire.memoryLocalCache()})}});return sdk;}
+ async function initialize(){
+  if(!sdk)sdk=(async()=>{
+   const hybrid=root.CombatMapsHybridConfig,enabled=hybrid?.enabled===true;
+   if(enabled&&!/^https:\/\/[a-z0-9-]+\.(firebaseio\.com|[a-z0-9-]+\.firebasedatabase\.app)\/?$/.test(hybrid.databaseURL||''))throw Error('Informe a URL exata do Realtime Database de teste.');
+   const [app,fire,authSDK,liveSDK]=await Promise.all(['app','firestore',...(enabled?['auth','database']:[])].map(name=>import(`https://www.gstatic.com/firebasejs/12.19.0/firebase-${name}.js`)));
+   const instance=app.initializeApp(enabled?{...config,databaseURL:hybrid.databaseURL}:config);
+   const db=fire.initializeFirestore(instance,{localCache:fire.memoryLocalCache()});
+   if(!enabled)return {fire,db};
+   const auth=authSDK.getAuth(instance);await auth.authStateReady();
+   const user=auth.currentUser||(await authSDK.signInAnonymously(auth)).user;
+   return {fire,db,live:{sdk:liveSDK,db:liveSDK.getDatabase(instance,hybrid.databaseURL),uid:user.uid}};
+  })().catch(error=>{sdk=null;throw error;});
+  return sdk;
+ }
  function createStore(s){
   let revision=0,parts={},project=null,legacyRevision=0;
   const meta=s.fire.doc(s.db,'projects','main'),part=key=>s.fire.doc(s.db,'projects','main','parts',key);
@@ -29,6 +42,7 @@
   }
   function writeQueue(tx,ref,state){const json=JSON.stringify(state);if(new TextEncoder().encode(json).length>350000)throw Error("Fila de movimentos grande demais.");tx.set(ref,{json});}
   return {
+   enableLive(tabId){return s.live?root.FirebaseHybrid.wrap(this,s.live,tabId):this;},
    async load(){const result=await s.fire.runTransaction(s.db,async tx=>{const head=await tx.get(meta);return head.exists()?read(tx,head.data()):{parts:{},project:null,revision:0}});remember(result);legacyRevision=result.revision;return result.project;},
    watch(onChange,onError=()=>{}){
     let last='';return s.fire.onSnapshot(s.fire.query(s.fire.collection(s.db,'projects','main','parts'),s.fire.where(s.fire.documentId(),'<','~')),{includeMetadataChanges:true},snapshot=>{
@@ -84,6 +98,16 @@
       }
       if(changed)tx.set(demo,{json:JSON.stringify(data)});
      }
+    });
+   },
+   async removeHybridPlayer(actorId){
+    return s.fire.runTransaction(s.db,async tx=>{
+     const ref=part('~movement-requests'),snap=await tx.get(ref);
+     const state=snap.exists()?JSON.parse(snap.data().json):{pending:[],decisions:[]};
+     const ids=(state.pending||[]).filter(r=>r.actorId===actorId).map(r=>r.id);
+     const next=movements.decide(state,null,ids,false).state;
+     next.removed=[...new Set([...next.removed,actorId])].slice(-500);
+     if(JSON.stringify(state)!==JSON.stringify(next))writeQueue(tx,ref,next);
     });
    },
    watchMovementRequests(onChange,onError=()=>{}){
