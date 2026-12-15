@@ -4,8 +4,8 @@
 function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}){
   const base='combatmaps/v2', ref=path=>sdk.ref(db,path);
   const live=ref(base+'/live'), removed=ref(base+'/removed');
-  const listeners=new Set();
-  let profile=null,annotation=null,remote={},kicks={},connection=null,sent=null,online=false,closed=false,epoch=0,last=-Infinity,timer=null,busy=false,previous=null;
+  const listeners=new Set(), actorId=uid+':'+tabId;
+  let profile=null,annotation=null,remote={},kicks={},connection=null,sent=null,online=false,closed=false,epoch=0,last=-Infinity,timer=null,busy=false,previous=null,retryAt=0,failures=0,blocked=false;
   const clone=v=>v==null?null:JSON.parse(JSON.stringify(v));
   const equal=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
   function encode(value){
@@ -16,7 +16,7 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
   }
   function decode(value,p){
     if(!value)return null;
-    return normalize({...value,actorId:p.role==='player'?p.uid:undefined,actorName:p.role==='master'?'Mestre':p.name,cells:Object.keys(value.cells||{}).map(k=>k.split(',').map(Number)),moves:Array.isArray(value.moves)?value.moves:Object.values(value.moves||{})});
+    return normalize({...value,actorId:p.role==='player'?p.uid+':'+p.tabId:undefined,actorName:p.role==='master'?'Mestre':p.name,cells:Object.keys(value.cells||{}).map(k=>k.split(',').map(Number)),moves:Array.isArray(value.moves)?value.moves:Object.values(value.moves||{})});
   }
   function delta(before,after,path='',out={}){
     if(equal(before,after))return out;
@@ -32,20 +32,19 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
       const p=entry?.profile;
       if(!p||kicks[owner]?.[p.tabId])continue;
       if(p.role==='player'){
-        const old=players[owner];
-        if(!old||p.tabId>old.tabId)players[owner]={name:p.name,tabId:p.tabId,expiresAt:Number.MAX_SAFE_INTEGER,connected:true};
+        players[owner+':'+p.tabId]={name:p.name,tabId:p.tabId,owner,expiresAt:Number.MAX_SAFE_INTEGER,connected:true};
       }
       try{const a=decode(entry.annotation,{...p,uid:owner});if(a)demonstrations[p.tabId]={...a,expiresAt:Number.MAX_SAFE_INTEGER,connected:true};}catch(error){onError(error);}
     }
-    for(const [id,tabs] of Object.entries(kicks||{}))if(id===uid&&tabs?.[tabId])removedActors.push(id);
+    for(const [id,tabs] of Object.entries(kicks||{}))if(id===uid&&tabs?.[tabId])removedActors.push(actorId);
     return {players,demonstrations,removed:removedActors,kicked:!!kicks[uid]?.[tabId]};
   }
   function notify(){const s=state();for(const listener of listeners)listener(s);}
   function schedule(){
-    if(closed||!online||!connection||busy||timer!==null||kicks[uid]?.[tabId])return;
+    if(closed||!online||!connection||busy||timer!==null||blocked||kicks[uid]?.[tabId])return;
     const desired=profile?{profile,annotation}:null;
     if(equal(sent,desired))return;
-    timer=setTimer(()=>{timer=null;void flush();},Math.max(0,150-(clock()-last)));
+    timer=setTimer(()=>{timer=null;void flush();},Math.max(0,150-(clock()-last),retryAt-clock()));
   }
   async function flush(){
     if(closed||!online||!connection||busy||kicks[uid]?.[tabId])return;
@@ -56,9 +55,9 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
       if(!desired)await sdk.remove(target);
       else if(!sent)await sdk.set(target,desired);
       else{const changes=delta(sent,desired);if(Object.keys(changes).length)await sdk.update(target,changes);}
-      if(version===epoch&&connection===target)sent=desired;
-    }catch(error){onError(error);return;}
-    finally{busy=false;if(version!==epoch||equal(sent,desired))schedule();}
+      if(version===epoch&&connection===target){sent=desired;failures=0;retryAt=0;onError(null);}
+    }catch(error){if(version===epoch){failures++;blocked=String(error.code||'').toLowerCase().includes('permission_denied')||String(error.code||'').toLowerCase().includes('permission-denied');retryAt=clock()+Math.min(30000,1000*2**failures);onError(error);}}
+    finally{busy=false;schedule();}
   }
   async function handleConnection(connected){
     const version=++epoch;
@@ -73,7 +72,7 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
       if(version!==epoch||closed)return;
       if(previous){await sdk.remove(previous);previous=null;}
       if(version!==epoch||closed)return;
-      connection=target;online=true;last=-Infinity;schedule();
+      connection=target;online=true;last=-Infinity;blocked=false;retryAt=0;failures=0;schedule();
     }catch(error){onError(error);}
   }
   const stops=[
@@ -82,12 +81,12 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
     sdk.onValue(ref('.info/connected'),s=>{void handleConnection(s.val()===true);},onError)
   ];
   return {
-    actorId:uid,
+    actorId,
     watch(listener){listeners.add(listener);listener(state());return()=>listeners.delete(listener);},
     setProfile(value){
       if(value&&(!['master','player'].includes(value.role)||(value.role==='player'&&(!value.name||value.name.length>32))))throw Error('Perfil inválido.');
       const next=value?{role:value.role,name:value.role==='master'?'Mestre':value.name,tabId}:null;
-      if(!equal(next,profile)){annotation=null;profile=next;}schedule();
+      if(!equal(next,profile)){annotation=null;profile=next;blocked=false;retryAt=0;}schedule();
     },
     publish(value){annotation=encode(value);schedule();},
     async kick(owner,targetTab){
@@ -97,6 +96,7 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
     },
     stop(){closed=true;epoch++;if(timer!==null)clearTimer(timer);stops.forEach(stop=>stop());listeners.clear();if(connection&&online)sdk.remove(connection).catch(onError);},
     get connected(){return online;},
+    get kicked(){return !!kicks[uid]?.[tabId];},
   };
 }
 const api={create:createLive};if(typeof module==='object')module.exports=api;else root.FirebaseLive=api;
