@@ -12,8 +12,10 @@ Dados informados pelo responsável por capturas do Firebase Console:
 ## Divisão
 - Firestore: projeto permanente (cenas, tokens, estados, configurações globais, posições definitivas). A aprovação grava um recibo imutável por pedido junto das posições definitivas na mesma transação, para que uma queda entre os bancos não aplique o movimento duas vezes.
 - Realtime Database: `combatmaps/v2/live/{uid}/{connection}` (presença e ferramentas); `requests/{uid}/{tab}/{id}`, `decisions/{uid}/{tab}/{id}`, `removed/{uid}/{tab}` (expulsão). Os caminhos são independentes por sessão. Decisões antigas são removidas oportunisticamente após 24h, quando o mestre decide novos pedidos; recibos e tombstones permanecem até política de retenção validada.
-- `onDisconnect().remove()` registrado antes da presença, novamente a cada reconexão. Sem heartbeat de presença ou de marcação parada no modo híbrido. Escritas de ferramentas limitadas a 33 ms no RTDB (até ~30 Hz), com amostragem local a cada 16 ms e coalescência durante a confirmação de rede. Firestore legado permanece em 150 ms, diferenças por célula, campo e token. Pedidos não são retransmitidos pelo timer.
+- `onDisconnect().remove()` registrado antes da presença, novamente a cada reconexão. Sem heartbeat de presença ou de marcação parada no modo híbrido. Escritas de ferramentas limitadas a 100 ms no RTDB (até 10 Hz), com amostragem local a cada 16 ms e coalescência durante a confirmação de rede. Firestore legado permanece em 150 ms, diferenças por célula, campo e token. Pedidos não são retransmitidos pelo timer.
 - Imagens e preferências do navegador permanecem no mecanismo original.
+
+- Interpolação visual local de 100 ms para a régua e as guias de destaque remotas, com transição de opacidade das células. Não altera a movimentação de tokens, os valores oficiais da grade nem a quantidade de envios. Respeita movimento reduzido e limpa animações ao mudar de cena ou desconectar.
 
 ## Configurar o teste
 1. Exportar o projeto em produção e conferir que a fila legada está vazia antes de qualquer corte. Usar um projeto Firebase de teste separado na primeira validação de ponta a ponta.
