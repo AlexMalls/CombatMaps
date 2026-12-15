@@ -1945,7 +1945,7 @@
   <script src="browser-preferences.js"></script>
   <script src="project-store.js"></script>
   <script src="realtime-project.js"></script>
-  <script src="shared-demonstrations.js"></script>
+  <script src="shared-demonstrations.js?v=presence1"></script>
   <script src="movement-requests.js"></script>
   <script src="firebase-project.js"></script>
   <script src="project-controller.js"></script>
@@ -7693,7 +7693,7 @@
           ruler: ruler ? { start: { col: ruler.start.col, row: ruler.start.row }, end: { col: ruler.end.col, row: ruler.end.row } } : null, moves };
       }
       function renderSharedDemonstrations(shared, self, now) {
-        const visible = SharedDemonstrations.visible(shared, activeSceneId, self, now).filter(entry => !movementQueue.removed?.includes(entry.actorId)), world = getWorldDimensions();
+        const visible = SharedDemonstrations.visible(shared, activeSceneId, self, now, movementQueue), world = getWorldDimensions();
         const localCells = new Set(highlightCells.keys());
         if (highlightSession) for (const key of highlightSession.preview.keys()) {
           if (highlightSession.erase) localCells.delete(key); else localCells.add(key);
@@ -7720,7 +7720,7 @@
             previewArea.cells.forEach(p => { const key = `${p.col},${p.row}`; if (entry.preview.erase) cells.delete(key); else cells.set(key, p); });
           }
           for (const p of cells.values()) if (p.col >= bounds.minCol && p.col <= bounds.maxCol && p.row >= bounds.minRow && p.row <= bounds.maxRow) svg.append(createHighlightCell(p.col, p.row));
-          const author = entry.actorName || "Jogador " + entry.id.slice(-6).toUpperCase();
+          const author = entry.actorName;
           labelHighlightAreas(group, author, cells, occupied);
           if (entry.ruler) addToolAuthor(group, author, center(entry.ruler.start), "ruler", occupied);
           const line = (start, end, className) => { const node = svgNode("line", { x1: start.x, y1: start.y, x2: end.x, y2: end.y, class: className }); svg.append(node); return node; };

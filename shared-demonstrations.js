@@ -19,7 +19,27 @@
   const clean=normalize(value);if(clean)result[id]={...clean,expiresAt:now+LEASE};
   if(new TextEncoder().encode(JSON.stringify(result)).length>350000)throw Error('Muitas demonstrações simultâneas. Limpe algumas marcações.');return result;
  }
- function visible(state,sceneId,self,now=Date.now()) {return Object.entries(state||{}).flatMap(([id,value])=>{if(id===self||value.sceneId!==sceneId||value.expiresAt<=now)return [];try{const clean=normalize(value);return clean?[{id,...clean}]:[]}catch{return []}});}
+ function visible(state,sceneId,self,now=Date.now(),roster){
+  const tabs=new Map();
+  if(roster)for(const [actorId,player] of Object.entries(roster.players||{})){
+   if(player?.expiresAt>now && player.name && !roster.removed?.includes(actorId))
+    tabs.set(player.tabId,{actorId,name:player.name});
+  }
+  return Object.entries(state||{}).flatMap(([id,value])=>{
+   if(id===self||value?.sceneId!==sceneId||!Number.isFinite(value.expiresAt)||value.expiresAt<=now)return [];
+   try{
+    const clean=normalize(value);
+    if(!clean)return [];
+    // Only the master publishes without registering a player session.
+    if(roster && (clean.actorId || clean.actorName!=='Mestre')){
+     const player=tabs.get(id);
+     if(!player || (clean.actorId && clean.actorId!==player.actorId))return [];
+     clean.actorName=player.name;
+    }
+    return [{id,...clean}];
+   }catch{return []}
+  });
+ }
  async function serverClock({fetchTime=()=>fetch(location.pathname+'?demonstration-clock='+crypto.randomUUID(),{method:'HEAD',cache:'no-store'}),elapsed=()=>performance.now()}={}){
   const before=elapsed(),response=await fetchTime(),after=elapsed();
   const date=Date.parse(response.headers.get('date')),age=Number(response.headers.get('age')||0);

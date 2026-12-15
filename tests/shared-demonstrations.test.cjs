@@ -30,3 +30,14 @@ test('visible marks renew their expiry once a minute and stop on quota errors',a
 });
 test('large supported grid areas remain shareable',()=>{const data=marks();data.cells=Array.from({length:10000},(_,i)=>[i%100,Math.floor(i/100)]);assert.equal(tools.normalize(data).cells.length,10000)});
 test('server clock uses HTTP time rather than a skewed device clock',async()=>{let elapsed=1000;const clock=await tools.serverClock({fetchTime:async()=>({ok:true,headers:{get:key=>key==='date'?'Wed, 14 Oct 2026 18:00:00 GMT':null}}),elapsed:()=>elapsed});elapsed+=1500;assert.equal(clock(),Date.parse('2026-10-14T18:00:00Z')+1500)});
+test('renewed anonymous marks require a live matching tab; masters do not require player presence',()=>{
+ const now=120000, roster={players:{p:{name:'Lua',tabId:'tab',expiresAt:180000}}};
+ const remote=(entry,queue=roster)=>tools.visible({tab:{...marks(),expiresAt:now+90000,...entry}},'s','self',now,queue);
+ assert.deepEqual(remote({},{}),[]);
+ assert.equal(remote({})[0].actorName,'Lua');
+ assert.equal(remote({actorName:'Mestre'},{}).length,1);
+ assert.deepEqual(remote({actorId:'p',actorName:'Lua'},{players:{p:{name:'Lua',tabId:'other',expiresAt:180000}}}),[]);
+ assert.deepEqual(remote({actorId:'p',actorName:'Lua'},{players:{p:{name:'Lua',tabId:'tab',expiresAt:now}}}),[]);
+ assert.deepEqual(remote({actorId:'p'},{...roster,removed:['p']}),[]);
+ assert.deepEqual(remote({expiresAt:undefined}),[]);
+});
