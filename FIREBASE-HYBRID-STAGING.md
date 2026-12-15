@@ -2,6 +2,13 @@
 
 **Não publicar em produção ainda.** A flag em `firebase-hybrid-config.js` permanece desabilitada. A branch main não foi modificada.
 
+## Referência de produção — 15/12/2026
+Dados informados pelo responsável por capturas do Firebase Console:
+- Authentication: Google e Anônimo habilitados.
+- RTDB: https://combatmaps-5f734-default-rtdb.firebaseio.com/ ; árvore de dados vazia (null). Métricas de uso do RTDB ainda não fornecidas.
+- Firestore, últimas 24 h (14–15/12): 802 leituras, 181 gravações, exclusões sem valor numérico exibido; pico de 18 listeners e 7 conexões ativas.
+- Estes são contadores agregados de referência, não um benchmark isolado de duração conhecida. A URL de produção não deve ser utilizada no primeiro teste isolado.
+
 ## Divisão
 - Firestore: projeto permanente (cenas, tokens, estados, configurações globais, posições definitivas). A aprovação grava um recibo imutável por pedido junto das posições definitivas na mesma transação, para que uma queda entre os bancos não aplique o movimento duas vezes.
 - Realtime Database: `combatmaps/v2/live/{uid}/{connection}` (presença e ferramentas); `requests/{uid}/{tab}/{id}`, `decisions/{uid}/{tab}/{id}`, `removed/{uid}/{tab}` (expulsão). Os caminhos são independentes por sessão. Decisões antigas são removidas oportunisticamente após 24h, quando o mestre decide novos pedidos; recibos e tombstones permanecem até política de retenção validada.
