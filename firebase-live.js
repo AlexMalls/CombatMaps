@@ -12,7 +12,7 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
     if(!value)return null;
     const {cells,moves,actorId,actorName,...rest}=normalize(value)||{};
     if(!rest.sceneId)return null;
-    return {...rest,cells:Object.fromEntries((cells||[]).map(([x,y])=>[x+','+y,true])),moves:moves||[]};
+    return {...rest,cells:Object.fromEntries((cells||[]).map(([x,y])=>[x+','+y,true])),moves:Object.fromEntries((moves||[]).map((m,i)=>{const key='m'+encodeURIComponent(m.id).replace(/\./g,'%2E');return [key.length<=700?key:'i'+i,m];}))};
   }
   function decode(value,p){
     if(!value)return null;
