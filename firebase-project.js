@@ -108,8 +108,8 @@
      try{onChange(snapshot.exists()?JSON.parse(snapshot.data().json):{})}catch(error){onError(error)}
     },onError);
    },
-   async saveDemonstration(id,value,now){
-    return s.fire.runTransaction(s.db,async tx=>{const ref=part('~demonstrations'),current=await tx.get(ref);let state={};if(current.exists())state=JSON.parse(current.data().json);const next=demonstrations.merge(state,id,value,now);if(JSON.stringify(next)!==JSON.stringify(state))tx.set(ref,{json:JSON.stringify(next)});});
+   async saveDemonstration(id,value,now,roster){
+    return s.fire.runTransaction(s.db,async tx=>{const ref=part('~demonstrations'),current=await tx.get(ref);let state={};if(current.exists())state=JSON.parse(current.data().json);const next=demonstrations.merge(state,id,value,now,roster);if(JSON.stringify(next)!==JSON.stringify(state))tx.set(ref,{json:JSON.stringify(next)});});
    },
    getRevision:()=>revision
   };

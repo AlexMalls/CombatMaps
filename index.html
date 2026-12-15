@@ -1945,9 +1945,9 @@
   <script src="browser-preferences.js"></script>
   <script src="project-store.js"></script>
   <script src="realtime-project.js"></script>
-  <script src="shared-demonstrations.js?v=presence1"></script>
+  <script src="shared-demonstrations.js?v=presence2"></script>
   <script src="movement-requests.js"></script>
-  <script src="firebase-project.js"></script>
+  <script src="firebase-project.js?v=presence2"></script>
   <script src="project-controller.js"></script>
   <script src="command-bar.js"></script>
   <script src="grid-area-tools.js"></script>
@@ -7757,7 +7757,7 @@
         if (sessionEnded) return;
         presenceClock = clock;
         refreshPresence();
-        demonstrationChannel = SharedDemonstrations.start({ store, clock, id: demonstrationId, snapshot: snapshotDemonstrations, render: renderSharedDemonstrations,
+        demonstrationChannel = SharedDemonstrations.start({ store, clock, id: demonstrationId, roster: () => movementQueue, snapshot: snapshotDemonstrations, render: renderSharedDemonstrations,
           onError: error => { const status = document.getElementById("demonstration-sync-state"); status.hidden = !error; status.textContent = error ? `Demonstrações não sincronizadas: ${error.message}` : ""; } });
         window.addEventListener("pagehide", event => { if (!event.persisted) demonstrationChannel.stop(); });
         } catch (error) { const status = document.getElementById("demonstration-sync-state"); status.hidden = false; status.textContent = `Demonstrações não sincronizadas: ${error.message}`; }

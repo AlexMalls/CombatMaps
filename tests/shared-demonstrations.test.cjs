@@ -19,12 +19,12 @@ test('channel groups pointer changes, sends clears, and performs no idle writes'
  let now=10000,current=null,saved=[],notify;const channel=tools.start({id:'pc',clock:()=>now,setTimer:()=>1,clearTimer(){},snapshot:()=>current,render(){},store:{watchDemonstrations(fn){notify=fn;fn({});return()=>{}},async saveDemonstration(id,value,time){saved.push({id,value,time})}}});
  await channel.tick();assert.equal(saved.length,0);
  current=marks();await channel.tick();assert.equal(saved.length,1);
- for(let i=1;i<=2;i++){now+=100;current.ruler.end.col=i;await channel.tick()}assert.equal(saved.length,1);
- now+=100;await channel.tick();assert.equal(saved.length,2);assert.equal(saved[1].value.ruler.end.col,2);
+ for(let i=1;i<=2;i++){now+=50;current.ruler.end.col=i;await channel.tick()}assert.equal(saved.length,1);
+ now+=50;await channel.tick();assert.equal(saved.length,2);assert.equal(saved[1].value.ruler.end.col,2);
  now+=300;current=null;await channel.tick();assert.equal(saved.length,3);assert.equal(saved[2].value,null);
  now+=120000;await channel.tick();assert.equal(saved.length,3);channel.stop();
 });
-test('visible marks renew their expiry once a minute and stop on quota errors',async()=>{
+test('master marks renew their expiry once a minute and stop on quota errors',async()=>{
  let now=10000,count=0,quota=false;const channel=tools.start({id:'pc',clock:()=>now,setTimer:()=>1,clearTimer(){},snapshot:marks,render(){},store:{watchDemonstrations(){return()=>{}},async saveDemonstration(){count++;if(quota)throw Object.assign(Error('quota'),{code:'resource-exhausted'})}}});
  await channel.tick();now+=59000;await channel.tick();assert.equal(count,1);now+=1000;quota=true;await channel.tick();assert.equal(count,2);now+=120000;await channel.tick();assert.equal(count,2);channel.stop();
 });
@@ -40,4 +40,26 @@ test('renewed anonymous marks require a live matching tab; masters do not requir
  assert.deepEqual(remote({actorId:'p',actorName:'Lua'},{players:{p:{name:'Lua',tabId:'tab',expiresAt:now}}}),[]);
  assert.deepEqual(remote({actorId:'p'},{...roster,removed:['p']}),[]);
  assert.deepEqual(remote({expiresAt:undefined}),[]);
+});
+
+test('presence keeps a stationary player highlight through other writes without renewing it',async()=>{
+ let now=10000,writes=0,data={};
+ const roster={players:{p:{name:'Lua',tabId:'a',expiresAt:now+120000}}};
+ const mark={...marks(),actorId:'p',actorName:'Lua',ruler:null,moves:[]};
+ const channel=tools.start({id:'a',clock:()=>now,roster:()=>roster,setTimer:()=>1,clearTimer(){},render(){},snapshot:()=>mark,store:{
+  watchDemonstrations(){return()=>{}},
+  async saveDemonstration(id,value,time,presence){writes++;data=tools.merge(data,id,value,time,presence)}
+ }});
+ await channel.tick();
+ for(let i=0;i<10;i++){
+  now+=60000;roster.players.p.expiresAt=now+120000;
+  await channel.tick();
+  data=tools.merge(data,'b',{...marks(),actorName:'Mestre'},now,roster);
+  assert.ok(tools.visible(data,'s','b',now,roster).length);
+ }
+ assert.equal(writes,1);
+ now+=120001;
+ assert.deepEqual(tools.visible(data,'s','b',now,roster),[]);
+ assert.equal(tools.merge(data,'b',null,now,roster).a,undefined);
+ channel.stop();
 });

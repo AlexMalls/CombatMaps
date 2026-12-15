@@ -1,7 +1,7 @@
 // Temporary shared annotations. Independent of project persistence and device camera.
 (function(root){
  'use strict';
- const LEASE=90000,HEARTBEAT=60000,INTERVAL=300;
+ const LEASE=90000,HEARTBEAT=60000,INTERVAL=150;
  function point(p,size=false){if(!p||!Number.isInteger(p.col)||!Number.isInteger(p.row)||Math.abs(p.col)>1e6||Math.abs(p.row)>1e6)throw Error('Coordenadas da demonstração inválidas.');const result={col:p.col,row:p.row};if(size){if(!Number.isInteger(p.size)||p.size<1||p.size>10)throw Error('Tamanho da demonstração inválido.');result.size=p.size}return result;}
  function normalize(value){
   if(!value)return null;
@@ -14,8 +14,12 @@
   const actorName=typeof value.actorName==='string'?value.actorName.trim().slice(0,32):'';
   return cells.length||ruler||preview||moves.length?{sceneId:value.sceneId,...(actorName?{actorName}:{}),...(typeof value.actorId==="string"?{actorId:value.actorId.slice(0,100)}:{}),cells,preview,ruler,moves}:null;
  }
- function merge(state,id,value,now=Date.now()){
-  const result={};for(const [key,entry] of Object.entries(state||{})){if(key===id||!Number.isFinite(entry?.expiresAt)||entry.expiresAt<=now)continue;try{const clean=normalize(entry);if(clean)result[key]={...clean,expiresAt:entry.expiresAt}}catch{}}
+ function activePlayer(entry,id,roster,now){
+  const actor=entry?.actorId,player=actor&&roster?.players?.[actor];
+  return player?.tabId===id && player.expiresAt>now && !roster.removed?.includes(actor);
+ }
+ function merge(state,id,value,now=Date.now(),roster){
+  const result={};for(const [key,entry] of Object.entries(state||{})){if(key===id||!Number.isFinite(entry?.expiresAt)||(entry.expiresAt<=now&&!activePlayer(entry,key,roster,now)))continue;try{const clean=normalize(entry);if(clean)result[key]={...clean,expiresAt:entry.expiresAt}}catch{}}
   const clean=normalize(value);if(clean)result[id]={...clean,expiresAt:now+LEASE};
   if(new TextEncoder().encode(JSON.stringify(result)).length>350000)throw Error('Muitas demonstrações simultâneas. Limpe algumas marcações.');return result;
  }
@@ -26,7 +30,7 @@
     tabs.set(player.tabId,{actorId,name:player.name});
   }
   return Object.entries(state||{}).flatMap(([id,value])=>{
-   if(id===self||value?.sceneId!==sceneId||!Number.isFinite(value.expiresAt)||value.expiresAt<=now)return [];
+   if(id===self||value?.sceneId!==sceneId||!Number.isFinite(value.expiresAt)||(value.expiresAt<=now&&!activePlayer(value,id,roster,now)))return [];
    try{
     const clean=normalize(value);
     if(!clean)return [];
@@ -46,16 +50,18 @@
   if(!response.ok||!Number.isFinite(date)||!Number.isFinite(age))throw Error('Não foi possível conferir o horário do servidor. Recarregue a página.');
   const anchor=date+age*1000+(after-before)/2;return()=>anchor+elapsed()-after;
  }
- function start({store,snapshot,render,onError=()=>{},id=crypto.randomUUID(),clock=Date.now,setTimer=setInterval,clearTimer=clearInterval}){
+ function start({store,snapshot,render,roster=()=>null,onError=()=>{},id=crypto.randomUUID(),clock=Date.now,setTimer=setInterval,clearTimer=clearInterval}){
   let remote={},sent='null',last=0,busy=false,stopped=false,retryAt=0,failures=0,paused=false;
   const stopWatch=store.watchDemonstrations(state=>{remote=state;render(remote,id,clock())},onError);
   async function tick(){
    if(stopped)return;render(remote,id,clock());if(busy||paused||clock()<retryAt||root.navigator?.onLine===false)return;
    let value,text;try{value=normalize(snapshot());text=JSON.stringify(value)}catch(error){onError(error);return}
-   const now=clock();if(now-last<INTERVAL||(text===sent&&(!value||now-last<HEARTBEAT)))return;
-   busy=true;last=now;try{await store.saveDemonstration(id,value,now);sent=text;failures=0;retryAt=0;onError(null)}catch(error){failures++;retryAt=now+Math.min(30000,1000*2**failures);paused=['permission-denied','resource-exhausted','failed-precondition'].some(code=>String(error.code||'').endsWith(code));onError(error)}finally{busy=false}
+   const now=clock(),presence=roster();
+   // Player highlights already have a session lease. Masters have no roster entry.
+   if(now-last<INTERVAL||(text===sent&&(!value||(value.actorId&&presence)||now-last<HEARTBEAT)))return;
+   busy=true;last=now;try{await store.saveDemonstration(id,value,now,presence);sent=text;failures=0;retryAt=0;onError(null)}catch(error){failures++;retryAt=now+Math.min(30000,1000*2**failures);paused=['permission-denied','resource-exhausted','failed-precondition'].some(code=>String(error.code||'').endsWith(code));onError(error)}finally{busy=false}
   }
-  const timer=setTimer(tick,100),online=()=>{paused=false;retryAt=0;tick()};root.addEventListener?.('online',online);
+  const timer=setTimer(tick,50),online=()=>{paused=false;retryAt=0;tick()};root.addEventListener?.('online',online);
   return {tick,stop(){stopped=true;clearTimer(timer);stopWatch();root.removeEventListener?.('online',online);render({},id,clock());/* Expiry handles interrupted connections without an unreliable unload write. */}};
  }
  const api={normalize,merge,visible,start,serverClock,LEASE};if(typeof module==='object')module.exports=api;else root.SharedDemonstrations=api;
