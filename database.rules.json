@@ -1,0 +1,77 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "combatmaps": {
+      "v2": {
+        "masters": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": false
+          }
+        },
+        "live": {
+          ".read": "auth != null",
+          "$uid": {
+            "$connection": {
+              ".write": "auth != null && ((auth.uid === $uid && (!newData.exists() || !root.child('combatmaps/v2/removed').child($uid).child(newData.child('profile/tabId').val()).exists())) || (!newData.exists() && root.child('combatmaps/v2/masters').child(auth.uid).val() === true))",
+              ".validate": "newData.hasChild('profile')",
+              "profile": {
+                ".validate": "newData.hasChildren(['role','name','tabId']) && (newData.child('role').val() === 'player' || (newData.child('role').val() === 'master' && root.child('combatmaps/v2/masters').child($uid).val() === true))",
+                "role": {
+                  ".validate": "newData.val() === 'player' || newData.val() === 'master'"
+                },
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 32"
+                },
+                "tabId": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,100}$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "annotation": {
+                ".validate": "newData.hasChild('sceneId')",
+                "sceneId": {
+                  ".validate": "newData.isString() && newData.val().length <= 160"
+                },
+                "cells": {
+                  "$cell": {
+                    ".validate": "$cell.matches(/^-?[0-9]{1,7},-?[0-9]{1,7}$/) && newData.val() === true"
+                  }
+                },
+                "ruler": {
+                  ".validate": "newData.hasChildren(['start','end'])"
+                },
+                "preview": {
+                  ".validate": "newData.hasChildren(['shape','start','end','erase'])"
+                },
+                "moves": {
+                  "$index": {
+                    ".validate": "$index.matches(/^[0-9]{1,3}$/) && newData.hasChildren(['id','number','from','to'])"
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        },
+        "removed": {
+          ".read": "auth != null",
+          "$uid": {
+            "$tab": {
+              ".write": "auth != null && root.child('combatmaps/v2/masters').child(auth.uid).val() === true",
+              ".validate": "newData.val() === true && $tab.matches(/^[A-Za-z0-9_-]{1,100}$/)"
+            }
+          }
+        }
+      }
+    }
+  }
+}
