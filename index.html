@@ -607,6 +607,14 @@
     @media (prefers-reduced-motion: reduce) { .grid-opacity-reveal, .grid-opacity-reveal[data-visible="false"] { transition: none; } }
     #user-role-dialog { border: 1px solid var(--color-border); border-radius: 1rem; padding: 1.5rem; background: var(--color-popup); color: var(--color-text); max-width: calc(100vw - 2rem); }
     #user-role-dialog::backdrop { background: rgb(0 20 18 / 45%); backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px); }
+    #user-role-dialog [hidden] { display:none; }
+    #player-profile { width:min(18rem,calc(100vw - 5rem)); display:grid; gap:.85rem; }
+    #player-profile label { font-weight:700; }
+    #player-name { width:100%; min-width:0; font-size:1rem; padding:.75rem; background:#132827; color:#fff; border:1px solid var(--color-border); border-radius:.5rem; }
+    #player-profile small { line-height:1.4; }
+    #player-profile button { flex:1; min-width:0; min-height:2.75rem; }
+    #player-profile [type="submit"] { background:#acd6c6; color:#102826; }
+    .movement-request strong { overflow-wrap:anywhere; }
     .user-role-actions { display: flex; gap: 1rem; }
     .user-role-actions button { min-width: 7rem; min-height: 3.5rem; font-weight: 700; }
     .ruler-layer__value.movement-distance { background: none; color: var(--color-move-target); animation: none; }
@@ -1738,6 +1746,15 @@
   </main>
   <dialog id="user-role-dialog" aria-label="Escolher usuário">
     <div class="user-role-actions"><button type="button" data-user-role="master">MESTRE</button><button type="button" data-user-role="player">JOGADOR</button></div>
+    <form id="player-profile" hidden>
+      <label for="player-name">Nome do jogador</label>
+      <input id="player-name" name="nickname" autocomplete="nickname" maxlength="32" required aria-describedby="player-name-help" placeholder="Nome ou apelido">
+      <small id="player-name-help">O Mestre verá esse nome nos pedidos de movimento.</small>
+      <div class="user-role-actions">
+        <button type="button" id="back-to-roles">Voltar</button>
+        <button type="submit">Entrar</button>
+      </div>
+    </form>
   </dialog>
 
       <p id="command-message" class="sr-only" role="status" aria-live="polite"></p>
@@ -4980,20 +4997,53 @@
         cancelWorkspaceGestures("escolher usuário");
         closeAllTokenStatus();
         const dialog = document.getElementById("user-role-dialog");
+        dialog.querySelector(".user-role-actions").hidden = false;
+        document.getElementById("player-profile").hidden = true;
         if (!dialog.open) dialog.showModal();
       }
       function initializeUserRole() {
         const dialog = document.getElementById("user-role-dialog");
+        const choices = dialog.querySelector(".user-role-actions");
+        const form = document.getElementById("player-profile");
+        const input = document.getElementById("player-name");
+        const playerButton = choices.querySelector('[data-user-role="player"]');
+        function showProfile() {
+          choices.hidden = true;
+          form.hidden = false;
+          input.value = browserPreferences.playerName || "";
+          input.setCustomValidity("");
+          input.focus();
+          input.select();
+        }
+        function enter(role, playerName = browserPreferences.playerName) {
+          clearMovementHistory();
+          browserPreferences = BrowserPreferences.save({ ...browserPreferences, role, playerName });
+          syncUserRoleControls(); dialog.close(); document.querySelector("main.workspace").inert = false;
+        }
         dialog.addEventListener("cancel", event => event.preventDefault());
         dialog.addEventListener("keydown", event => event.stopPropagation());
-        dialog.querySelectorAll("[data-user-role]").forEach(button => button.addEventListener("click", () => {
-          clearMovementHistory();
-          browserPreferences = BrowserPreferences.save({ ...browserPreferences, role: button.dataset.userRole });
-          syncUserRoleControls(); dialog.close(); document.querySelector("main.workspace").inert = false;
-        }));
+        choices.querySelector('[data-user-role="master"]').addEventListener("click", () => enter("master"));
+        playerButton.addEventListener("click", showProfile);
+        document.getElementById("back-to-roles").addEventListener("click", () => {
+          form.hidden = true; choices.hidden = false; playerButton.focus();
+        });
+        input.addEventListener("input", () => input.setCustomValidity(""));
+        form.addEventListener("submit", event => {
+          event.preventDefault();
+          const name = BrowserPreferences.normalizeName(input.value);
+          if (!name) {
+            input.setCustomValidity("Informe um nome ou apelido de até 32 caracteres.");
+            input.reportValidity();
+            return;
+          }
+          enter("player", name);
+        });
         document.getElementById("change-user-role").addEventListener("click", openUserRoleDialog);
         syncUserRoleControls();
-        if (!browserPreferences.role) openUserRoleDialog(); else document.querySelector("main.workspace").inert = false;
+        if (!browserPreferences.role) openUserRoleDialog();
+        else if (browserPreferences.role === "player" && !browserPreferences.playerName) {
+          openUserRoleDialog(); showProfile();
+        } else document.querySelector("main.workspace").inert = false;
       }
       function appendMovementDistanceLabel(host, source, target) {
         const steps = Math.max(Math.abs(target.col - source.col), Math.abs(target.row - source.row));
@@ -7629,10 +7679,10 @@
         movementUnsubscribe = store.watchMovementRequests(queue => { movementQueue = queue; renderMovementRequests(); }, error => movementMessage(`Movimentos não sincronizados: ${error.message}`));
       }
       async function submitPlayerMovement(selectedTokens) {
-        if (movementSubmitting) return;
+        if (movementSubmitting || browserPreferences.role !== "player" || !browserPreferences.playerName) return;
         if (!movementStore) { movementMessage("Aguarde a conexão para enviar o movimento."); return; }
         if (!browserPreferences.playerId) browserPreferences = BrowserPreferences.save({ ...browserPreferences, playerId: uniqueAssetId("player") });
-        const actorId = browserPreferences.playerId, actorName = `Jogador ${actorId.slice(-6).toUpperCase()}`;
+        const actorId = browserPreferences.playerId, actorName = browserPreferences.playerName;
         const submittedMarkers = selectedTokens.map((token, index) => getGridPointForSelectionIndex(index));
         const plan = selectedTokens.map((token, index) => { const marker = submittedMarkers[index], info = getTokenInfo(token); return { groupId: marker.groupId, id: info.id, name: TOKEN_TYPES[info.typeId]?.name || "Token", number: index + 1, from: getTokenGridState(token), to: { col: marker.col, row: marker.row, size: marker.size } }; });
         // Stable IDs survive a retry after an acknowledgement is lost.

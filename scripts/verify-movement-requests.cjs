@@ -25,19 +25,28 @@ await targetContext.route('https://raw.githubusercontent.com/**/Midia/Storage/**
 }
 const pc=await context.newPage(),phone=await phoneContext.newPage();pc.on('pageerror',e=>errors.push(e.message));phone.on('pageerror',e=>errors.push(e.message));await pc.setViewportSize({width:1440,height:900});await phone.setViewportSize({width:844,height:390});await Promise.all([pc.goto('http://127.0.0.1:'+port),phone.goto('http://127.0.0.1:'+port)]);await Promise.all([pc.waitForSelector('#token-a'),phone.waitForSelector('#token-a')]);
 async function settings(page,open){if(await page.locator('#app-settings-trigger').getAttribute('aria-expanded')!==String(open))await page.locator('#app-settings-trigger').click();await page.waitForTimeout(220)}
-await pc.locator('[data-user-role="master"]').click();await phone.locator('[data-user-role="player"]').click();
+await pc.locator('button[data-user-role="master"]').click();await phone.locator('button[data-user-role="player"]').click();await phone.locator('#player-name').fill('  Alê   Silva ');await phone.locator('#player-name').press('Enter');
+await phone.reload();await phone.waitForSelector('#token-a');
+assert.equal(await phone.locator('#user-role-dialog').isVisible(),false);
 await phone.evaluate(()=>window.movementTest.plan(false));
 await phone.evaluate(()=>window.movementTest.send());
 await pc.waitForFunction(()=>document.querySelectorAll('.movement-request').length===2);
+assert.equal(await pc.locator('.movement-request strong').first().textContent(),'Alê Silva');
 assert.equal(await phone.locator('#token-a').getAttribute('data-grid-row'),'0');
 assert.equal(await pc.locator('#token-a').getAttribute('data-grid-row'),'0');
 await pc.getByRole('button',{name:'Recusar todos',exact:true}).click();
 await phone.waitForFunction(()=>!document.querySelector('[data-pending-move]'));
 assert.equal(await phone.locator('#token-a').getAttribute('data-selected'),'true');
 assert.equal(await phone.locator('#token-a').getAttribute('data-grid-row'),'0');
+await phone.locator('#app-settings-trigger').click();await phone.locator('#change-user-role').click();
+await phone.locator('button[data-user-role="player"]').click();
+const input=phone.locator('#player-name');assert.equal(await input.inputValue(),'Alê Silva');
+await input.fill('   ');await input.press('Enter');assert.equal(await input.isVisible(),true);
+await input.fill('Lua');await input.press('Enter');
 await phone.evaluate(()=>window.movementTest.plan(true));await phone.evaluate(()=>window.movementTest.send());
 await pc.waitForFunction(()=>document.querySelectorAll('.movement-request').length===1);
 assert.equal(await pc.locator('.movement-request p').textContent().then(t=>t.includes('#1')&&t.includes('#2')),true);
+assert.equal(await pc.locator('.movement-request strong').textContent(),'Lua');
 const selectionBefore=await pc.locator('#token-a').getAttribute('data-selected');
 await pc.locator('.movement-request').hover();assert.equal(await pc.locator('.token--request-highlight').count(),2);
 assert.equal(await pc.locator('#token-a').getAttribute('data-selected'),selectionBefore);
