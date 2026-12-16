@@ -52,3 +52,18 @@ test('two figures inside one transparent token cast from their own feet, not the
   }
  }finally{global.document=previousDocument;}
 });
+
+test('cylindrical shadows use parallel rays and stop at the rectangular border',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,previousDocument=global.document;
+ global.document={createElement(){const canvas=createCanvas(300,150);canvas.style={};return canvas;}};
+ try{
+  const c=document.createElement('canvas'),r=Lighting.createShadowRenderer(c),art=createCanvas(40,40),ctx=art.getContext('2d');ctx.fillStyle='#39f';ctx.fillRect(8,8,24,24);
+  const image=await loadImage(art.toBuffer('image/png')),token={image,rect:{left:240,top:120,width:40,height:40}};
+  const spec={id:'c',type:'cylindrical',name:'Cilíndrica',x:200,y:140,width:5,height:4,direction:0,softness:0,color:'#ffffff',intensity:100,enabled:true,illuminateScene:true,shadowHeight:0,shadowDefinition:100};
+  const view=Lighting.shadowViewport({width:480,height:300},{width:480,height:300},{x:0,y:0},1,1),px=(x,y)=>c.getContext('2d').getImageData(x,y,1,1).data[0];
+  const render=(patch,key)=>r.render(Lighting.prepare([{...spec,...patch}],48),[token],view,key);
+  render({},'right');assert.ok(px(300,151)<100);assert.equal(px(330,151),255);assert.equal(px(220,151),255);
+  render({direction:180},'left');assert.ok(px(220,151)<100);assert.equal(px(300,151),255);assert.equal(px(65,151),255);
+  render({softness:100},'feather');assert.ok(px(313,151)>px(290,151));assert.equal(px(325,151),255);
+ }finally{global.document=previousDocument;}
+});
