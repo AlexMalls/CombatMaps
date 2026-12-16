@@ -16,6 +16,14 @@ function insideBeam(l,dx,dy,distance){return l.type!=='focal'||distance===0||dx*
 // CSS conic coordinates start at the top, whereas map coordinates start at the right.
 function focalMask(l){return 'conic-gradient(from '+(l.direction+90-l.aperture/2)+'deg at 50% 50%, #000 0deg '+l.aperture+'deg, transparent '+l.aperture+'deg 360deg)';}
 function focalClip(l){const steps=Math.max(1,Math.ceil(l.aperture/5)),points=['50% 50%'];for(let i=0;i<=steps;i++){const a=radians(l.direction-l.aperture/2+l.aperture*i/steps);points.push((50+50*Math.cos(a)).toFixed(5)+'% '+(50+50*Math.sin(a)).toFixed(5)+'%');}return 'polygon('+points.join(',')+')';}
+// Map-space polar coordinates: clockwise from the right, independent of camera zoom.
+function focalTip(l,cell){const a=radians(l.direction),reach=l.radius*cell;return {x:l.x+Math.cos(a)*reach,y:l.y+Math.sin(a)*reach};}
+function focalAim(l,p,cell){const dx=p.x-l.x,dy=p.y-l.y,d=Math.hypot(dx,dy);return {radius:clamp(Math.round(d/cell),1,MAX_RADIUS),direction:d<1e-6?l.direction:(Math.round(Math.atan2(dy,dx)*180/Math.PI)+360)%360};}
+function focalOutline(l,cell){
+ const r=l.radius*cell,a=radians(l.direction-l.aperture/2),b=radians(l.direction+l.aperture/2);
+ const start={x:l.x+r*Math.cos(a),y:l.y+r*Math.sin(a)},end={x:l.x+r*Math.cos(b),y:l.y+r*Math.sin(b)};
+ return 'M '+l.x+' '+l.y+' L '+start.x+' '+start.y+' A '+r+' '+r+' 0 0 1 '+end.x+' '+end.y+' Z';
+}
 function sample(lights,x,y){
  let total=0,r=0,g=0,b=0;
  for(const l of lights){const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)continue;const distance=Math.hypot(dx,dy);if(distance>=l.reach||!insideBeam(l,dx,dy,distance))continue;const t=1-distance/l.reach,w=l.power*t*t*(3-2*t);total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;}
@@ -45,7 +53,31 @@ function create(o){
  const canEdit=()=>!loading&&o.canEdit(),getScene=()=>o.getScene(),lights=()=>getScene()?.lights||[];
  const current=()=>lights().find(l=>l.id===selected);
  const markerNodes=new Map(),tokenCache=new WeakMap(),focalNodes=new Map();
- function closeEditor(){selected=null;editor.hidden=true;editor.inert=true;}
+ const ns='http://www.w3.org/2000/svg',aimGuide=document.createElementNS(ns,'svg'),aimOutline=document.createElementNS(ns,'path'),aimAxis=document.createElementNS(ns,'line'),aimHandle=document.createElement('button');
+ aimGuide.setAttribute('class','light-aim-guide');aimGuide.setAttribute('aria-hidden','true');aimGuide.setAttribute('focusable','false');aimGuide.append(aimOutline,aimAxis);
+ aimHandle.type='button';aimHandle.className='light-aim-handle';aimHandle.setAttribute('aria-label','Ajustar direção e alcance do cone');aimHandle.title='Arraste para girar ou ajustar o alcance. Setas esquerda/direita giram; cima/baixo alteram alcance.';
+ aimHandle.hidden=true;aimGuide.style.display='none';markers.append(aimGuide,aimHandle);
+ let aimDrag=null,aimKey='';
+ function syncAimFields(l){radius.value=radiusNumber.value=String(l.radius);direction.value=directionNumber.value=String(l.direction);}
+ function endAim(){const d=aimDrag;aimDrag=null;if(d&&aimHandle.hasPointerCapture?.(d.pointer))aimHandle.releasePointerCapture(d.pointer);}
+ function aimAt(e){const d=aimDrag,l=current();if(!d||d.pointer!==e.pointerId||!canEdit()||o.isMoving()||l?.id!==d.id||l.type!=='focal'){endAim();return;}const p=o.toWorld(e.clientX,e.clientY);Object.assign(l,focalAim(l,{x:p.x+d.dx,y:p.y+d.dy},o.cell()));syncAimFields(l);schedule();}
+ aimHandle.addEventListener('pointerdown',e=>{const l=current();if(!canEdit()||o.isMoving()||l?.type!=='focal'||e.button!==0||aimDrag)return;e.stopPropagation();e.preventDefault();const p=o.toWorld(e.clientX,e.clientY),tip=focalTip(l,o.cell());aimDrag={id:l.id,pointer:e.pointerId,dx:tip.x-p.x,dy:tip.y-p.y};aimHandle.setPointerCapture?.(e.pointerId);});
+ aimHandle.addEventListener('pointermove',e=>{if(aimDrag?.pointer!==e.pointerId)return;e.stopPropagation();e.preventDefault();aimAt(e);});
+ aimHandle.addEventListener('pointerup',e=>{if(aimDrag?.pointer!==e.pointerId)return;e.stopPropagation();aimAt(e);endAim();});
+ for(const event of ['pointercancel','lostpointercapture'])aimHandle.addEventListener(event,e=>{if(aimDrag?.pointer===e.pointerId)endAim();});
+ aimHandle.addEventListener('click',e=>e.stopPropagation());
+ aimHandle.addEventListener('keydown',e=>{const l=current();if(!canEdit()||o.isMoving()||l?.type!=='focal'||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();e.stopPropagation();if(e.key==='ArrowLeft'||e.key==='ArrowRight')l.direction=(l.direction+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?15:1)+360)%360;else l.radius=clamp(l.radius+(e.key==='ArrowUp'?1:-1),1,MAX_RADIUS);syncAimFields(l);schedule();});
+ function renderAim(){
+  const l=current(),visible=canEdit()&&dock.dataset.open==='true'&&l?.type==='focal';
+  if(!visible){endAim();aimGuide.style.display='none';aimHandle.hidden=true;aimKey='';return;}
+  const cell=o.cell(),scale=o.scale(),tip=focalTip(l,cell),key=JSON.stringify([l.id,l.x,l.y,l.radius,l.direction,l.aperture,cell,scale,l.color]);
+  if(key===aimKey)return;aimKey=key;aimGuide.style.display='';aimHandle.hidden=false;
+  aimOutline.setAttribute('d',focalOutline(l,cell));for(const [k,v] of [['x1',l.x],['y1',l.y],['x2',tip.x],['y2',tip.y]])aimAxis.setAttribute(k,v);
+  aimGuide.style.setProperty('--light-color',l.color);aimHandle.style.setProperty('--light-color',l.color);
+  aimHandle.style.left=tip.x+'px';aimHandle.style.top=tip.y+'px';aimHandle.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));
+  aimHandle.setAttribute('aria-label','Ajustar cone: direção '+l.direction+' graus, alcance '+l.radius+' quadrados');
+ }
+ function closeEditor(){endAim();selected=null;editor.hidden=true;editor.inert=true;}
  function showDock(open){
   dock.dataset.open=String(open);dock.inert=!open;tool.setAttribute('aria-expanded',String(open));tool.setAttribute('aria-pressed',String(open));
   if(!open){drag=null;paletteDrag=null;closeEditor();}
@@ -64,7 +96,10 @@ function create(o){
   const l=current();if(!l||editor.hidden)return;
   const p=o.toClient(l.x,l.y),rect=o.editorBounds(),w=editor.offsetWidth||240,h=editor.offsetHeight||280;
   let x=p.x-rect.left+24,y=p.y-rect.top-h/2;
-  if(x+w>rect.width-12)x=p.x-rect.left-w-24;
+  if(l.type==='focal'&&Math.cos(radians(l.direction))>=0)x=p.x-rect.left-w-24;
+  if(x+w>rect.width-12)x=p.x-rect.left-w-24;else if(x<8)x=p.x-rect.left+24;
+  // Choose another side when the editor would cover the draggable endpoint.
+  if(l.type==='focal'){const tip=focalTip(l,o.cell()),q=o.toClient(tip.x,tip.y),tx=q.x-rect.left,ty=q.y-rect.top;const candidates=[[x,y],[p.x-rect.left-w-24,y],[p.x-rect.left+24,y],[p.x-rect.left-w/2,p.y-rect.top-h-24],[p.x-rect.left-w/2,p.y-rect.top+24]].map(([a,b])=>[clamp(a,8,Math.max(8,rect.width-w-8)),clamp(b,8,Math.max(8,rect.height-h-8))]);const free=candidates.find(([a,b])=>tx<a-20||tx>a+w+20||ty<b-20||ty>b+h+20);if(free)[x,y]=free;}
   editor.style.left=clamp(x,8,Math.max(8,rect.width-w-8))+'px';
   editor.style.top=clamp(y,8,Math.max(8,rect.height-h-8))+'px';
  }
@@ -130,7 +165,7 @@ function create(o){
    }
   }
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
-  renderMarkers(items);if(!editor.hidden)positionEditor();
+  renderMarkers(items);renderAim();if(!editor.hidden&&!aimDrag)positionEditor();
   if(!activeLights.length){for(const token of lit)clearToken(token);return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera();
   const all=o.tokens(),updates=[];let moving=false;
@@ -163,8 +198,8 @@ function create(o){
  by('light-close').addEventListener('click',()=>{closeEditor();markerKey=listKey='';schedule();});
  by('light-remove').addEventListener('click',()=>{if(!canEdit()||!current())return;const scene=getScene();scene.lights=scene.lights.filter(l=>l.id!==selected);closeEditor();schedule();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&canEdit()&&(selected||dockSwitch.requested('lights'))){if(selected){closeEditor();markerKey=listKey='';schedule();}else dockSwitch.request('lights',false);e.preventDefault();e.stopImmediatePropagation();}},true);
- window.addEventListener('blur',()=>{drag=null;paletteDrag=null;});
+ window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,focalMask,focalClip,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,focalMask,focalClip,focalTip,focalAim,focalOutline,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);
