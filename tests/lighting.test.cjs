@@ -72,7 +72,7 @@ test('mixed radial and focal sources persist without altering legacy radial sche
  const validated=Store.validateProject(project);
  assert.deepEqual(validated,project);assert.deepEqual(Store.joinProject(Store.partitionProject(validated)),project);
  const updated=structuredClone(project);updated.scenes[0].lights[1].aperture=1;
- assert.equal(Realtime.merge(project,project,updated).scenes[0].lights[1].aperture,1);
+ assert.equal(Realtime.merge(project,project,updated).scenes[0].lights.find(l=>l.id==='focal-1').aperture,1);
  for(const patch of [{aperture:0},{aperture:181},{aperture:1.5},{direction:-1},{direction:360},{direction:1.2},{type:'unknown'}])assert.throws(()=>Lighting.validate(focal(patch)));
  assert.throws(()=>Lighting.validate(focal({aperture:undefined})));
  assert.equal(Lighting.validate(light({aperture:99})).aperture,undefined);
