@@ -89,3 +89,15 @@ test('1000 tokens can be sampled across a mixed scene with 16 light sources',()=
  for(let i=0;i<1000;i++){const v=Lighting.sample(lights,i%50*48,Math.floor(i/50)*48);if(v){count++;assert.ok(v.opacity<=.72&&v.brightness<=1.55);}}
  assert.ok(count>0&&count<1000);
 });
+
+test('focal endpoint supports full rotation and independent distance, including snapped bounds',()=>{
+ const l=focal({x:100,y:100,radius:6,direction:0});
+ assert.deepEqual(Lighting.focalTip(l,48),{x:388,y:100});
+ assert.deepEqual(Lighting.focalAim(l,{x:100,y:580},48),{radius:10,direction:90});
+ assert.deepEqual(Lighting.focalAim(l,{x:-140,y:100},48),{radius:5,direction:180});
+ assert.deepEqual(Lighting.focalAim(l,{x:100,y:-44},48),{radius:3,direction:270});
+ assert.deepEqual(Lighting.focalAim(l,{x:100,y:100},48),{radius:1,direction:0});
+ assert.deepEqual(Lighting.focalAim(l,{x:1e6,y:100},48),{radius:100,direction:0});
+ for(let direction=0;direction<360;direction++){const light=focal({direction,radius:13});assert.deepEqual(Lighting.focalAim(light,Lighting.focalTip(light,48),48),{direction,radius:13});}
+ assert.match(Lighting.focalOutline(focal({aperture:180}),48),/^M 100 100 L .* A 288 288 0 0 1 .* Z$/);
+});
