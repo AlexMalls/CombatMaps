@@ -1962,7 +1962,7 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="lighting.js?v=carddrag2"></script>
+  <script src="lighting.js?v=distance1"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js"></script>
   <script type="text/javascript">
@@ -8323,6 +8323,7 @@
         <section id="light-focal-controls" hidden inert aria-label="Configurações do cone"><fieldset><label for="light-aperture">Abertura (°)</label><section class="grid-settings__slider-row"><input id="light-aperture" type="range" min="1" max="180" step="1" value="60"><input id="light-aperture-number" class="ui-value" type="number" min="1" max="180" step="1" value="60" aria-label="Abertura do cone em graus"></section></fieldset><fieldset><label for="light-direction">Direção (°)</label><section class="grid-settings__slider-row"><input id="light-direction" type="range" min="0" max="359" step="1" value="0"><input id="light-direction-number" class="ui-value" type="number" min="0" max="359" step="1" value="0" aria-label="Direção da iluminação em graus"></section></fieldset><fieldset><label for="light-softness">Suavização (%)</label><section class="grid-settings__slider-row"><input id="light-softness" type="range" min="0" max="100" step="1" value="50"><input id="light-softness-number" class="ui-value" type="number" min="0" max="100" step="1" value="50" aria-label="Suavização das bordas em porcentagem"></section></fieldset></section>
         <label class="light-switch-row" for="light-enabled">Iluminação ligada <input id="light-enabled" class="light-switch" type="checkbox" role="switch" checked></label>
         <label class="light-switch-row" for="light-scene">Iluminar cenário <input id="light-scene" class="light-switch" type="checkbox" role="switch"></label>
+        <label class="light-switch-row" for="light-distance-dynamic" title="Reduz a força da luz conforme a distância da origem">Distância dinâmica <input id="light-distance-dynamic" class="light-switch" type="checkbox" role="switch" checked></label>
         <button id="light-remove" class="ui-button light-remove" type="button">Excluir iluminação</button>`;
       tokenStatusLayer.append(lightEditor);
       lightingController=CombatLighting.create({
