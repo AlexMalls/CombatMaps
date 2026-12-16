@@ -1531,6 +1531,7 @@
       </div>
       <section id="token-action-menu" class="ui-panel token-action-menu" role="menu" aria-label="Ações dos tokens selecionados" hidden>
         <button id="token-action-move" class="ui-button token-action-menu__item" type="button" role="menuitem">Mover</button>
+        <button id="token-action-delete" class="ui-button token-action-menu__item" type="button" role="menuitem" data-master-only hidden>Excluir</button>
       </section>
 
 <aside id="tools-menu" class="corner-settings corner-settings--top-right tools-menu" data-open="false" aria-label="Ferramentas">
@@ -7364,6 +7365,40 @@
       debugEnabledCheckbox.addEventListener("change", () => setDebugEnabled(debugEnabledCheckbox.checked));
       movementHistoryUndoButton.addEventListener("click", () => undoLastMovement());
       tokenActionMove.addEventListener("click", () => executeMoveSelection());
+      document.getElementById("token-action-delete").addEventListener("click", () => {
+        if (browserPreferences.role !== "master" || !isMasterMode() || state.isMoving || tokenActionMenu.hidden) return;
+        const selected = new Set(getSelectedTokensInNumberOrder().filter(token => tokens.includes(token)));
+        if (!selected.size) return;
+        const subject = selected.size === 1 ? "o token selecionado" : "os " + selected.size + " tokens selecionados";
+        if (!confirm("Excluir " + subject + " desta cena?")) return;
+        clearTokenSelection();
+        clearAllGridPoints();
+        for (const token of selected) {
+          closeTokenStatus(token);
+          cancelTokenDeath(token);
+          tokenData.delete(tokenIds.get(token));
+          tokenIds.delete(token);
+          token.remove();
+        }
+        const remaining = tokens.filter(token => !selected.has(token));
+        tokens.splice(0, tokens.length, ...remaining);
+        const scene = scenes.find(item => item.id === activeSceneId);
+        if (scene) scene.workspaceTokens = remaining;
+        // A later undo/redo must not recreate a deleted instance from a group.
+        for (const history of [movementHistory, movementRedoHistory]) {
+          for (let i = history.length - 1; i >= 0; i--) {
+            const entry = history[i];
+            if (selected.has(entry.token)) { history.splice(i, 1); continue; }
+            const field = entry.items ? "items" : entry.changes ? "changes" : null;
+            if (!field) continue;
+            entry[field] = entry[field].filter(item => !selected.has(item.token));
+            if (!entry[field].length) history.splice(i, 1);
+          }
+        }
+        updateAllTokens();
+        updateMovementHistoryUI();
+        renderSceneDock();
+      });
 
       trigger.addEventListener("click", () => setOpen(!state.open));
       trigger.addEventListener("keydown", (event) => {
@@ -7689,6 +7724,7 @@
         tokens.forEach(token => { if (token.parentElement !== workspaceLayers) workspaceLayers.append(token); });
         state.selectionOrder = state.selectionOrder.filter(token => tokens.includes(token));
         state.moveSelectionOrder = state.moveSelectionOrder.filter(token => tokens.includes(token));
+        if (!hasSelectedToken()) closeTokenActionMenu();
         const settings = { ...incoming.settings, ...(newScene?.grid || {}) };
         setVisible(browserPreferences.visible); setAbsolute(settings.absolute ?? false);
         distanceControl.set(settings.distance ?? 1.5); opacityControl.set(browserPreferences.opacity); sizeControl.set(settings.size ?? 48);
