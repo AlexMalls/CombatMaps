@@ -901,7 +901,8 @@
       animation: movement-guide-flow 560ms linear infinite;
     }
     .mass-movement-guides { position:absolute; inset:0; width:100%; height:100%; overflow:hidden; pointer-events:none; }
-    .mass-movement-guides path { fill:none; stroke:var(--color-move-target); stroke-width:2.5; stroke-linecap:round; stroke-dasharray:7 5; vector-effect:non-scaling-stroke; }
+    .mass-movement-guides path { fill:none; stroke-width:2.5; stroke-linecap:round; stroke-dasharray:7 5; vector-effect:non-scaling-stroke; animation:mass-movement-guide-flow 560ms linear infinite; }
+    @keyframes mass-movement-guide-flow { from { stroke-dashoffset:0; } to { stroke-dashoffset:-12; } }
     .mass-movement-guides text { fill:var(--color-move-target); text-anchor:middle; dominant-baseline:middle; font-family:var(--font-interface); font-weight:600; }
     .movement-guides[data-invalid="true"] .mass-movement-guides path { stroke:var(--color-move-target-invalid); }
     [data-mass-selection="true"] [data-type="token"][data-selected="true"]::after { box-shadow:none; transition:none; }
@@ -5232,16 +5233,37 @@
         return label;
       }
 
-      // One SVG path for the entire formation, with all distances preserved.
+      // Keep the animated SVG mounted during updates; do not restart its animation.
+      function clearMovementVisuals(host,keepMass){
+        if(!keepMass){host.replaceChildren();return;}
+        const svg=host.querySelector(":scope > .mass-movement-guides");
+        for(const child of Array.from(host.children))if(child!==svg)child.remove();
+      }
+
+      // One animated path and one gradient per formation, never per token.
       function renderMassMovementGuides(host,moves) {
         let svg=host.querySelector(":scope > .mass-movement-guides");
-        if(!svg){svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("class","mass-movement-guides");svg.setAttribute("aria-hidden","true");svg.append(document.createElementNS(svg.namespaceURI,"path"));host.append(svg);}
-        const path=svg.firstElementChild,segments=[],scale=getCameraScale(),geometry={cell:state.size,origin:getGridOrigin()};
-        let index=1;
+        if(!svg){
+          svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+          svg.setAttribute("class","mass-movement-guides");svg.setAttribute("aria-hidden","true");
+          const path=document.createElementNS(svg.namespaceURI,"path"),defs=document.createElementNS(svg.namespaceURI,"defs");
+          const gradient=document.createElementNS(svg.namespaceURI,"linearGradient");
+          const id="mass-guide-"+crypto.randomUUID();
+          gradient.setAttribute("id",id);gradient.setAttribute("gradientUnits","userSpaceOnUse");
+          for(const [offset,color,opacity] of [["0%","#cfffE8",".92"],["24%","#d6eee2",".84"],["72%","#f1bd82",".88"],["100%","#f29a49",".98"]]){
+            const stop=document.createElementNS(svg.namespaceURI,"stop");stop.setAttribute("offset",offset);stop.setAttribute("stop-color",color);stop.setAttribute("stop-opacity",opacity);gradient.append(stop);
+          }
+          defs.append(gradient);path.setAttribute("stroke","url(#"+id+")");svg.append(path,defs);host.append(svg);
+        }
+        const path=svg.firstElementChild,gradient=svg.children[1].firstElementChild,segments=[],scale=getCameraScale(),geometry={cell:state.size,origin:getGridOrigin()};
+        let index=2,count=0,sx=0,sy=0,ex=0,ey=0,first=null;
         for(const {from,to} of moves){
           const a=getGridFootprintRect(from.col,from.row,from.size,geometry),b=getGridFootprintRect(to.col,to.row,to.size,geometry);
           const start=getRectEdgePointToward(a,b.centerX,b.centerY),end=getRectEdgePointToward(b,a.centerX,a.centerY);
-          if(Math.hypot(end.x-start.x,end.y-start.y)>=6)segments.push("M"+start.x+" "+start.y+"L"+end.x+" "+end.y);
+          if(Math.hypot(end.x-start.x,end.y-start.y)>=6){
+            segments.push("M"+start.x+" "+start.y+"L"+end.x+" "+end.y);
+            first??={start,end};count++;sx+=start.x;sy+=start.y;ex+=end.x;ey+=end.y;
+          }
           const text=rulerNumberFormat.format(Math.max(Math.abs(to.col-from.col),Math.abs(to.row-from.row)));
           const pos=getRulerLabelPosition({x:a.centerX,y:a.centerY},{x:b.centerX,y:b.centerY},text.length*9/scale,18/scale,12/scale);
           let label=svg.children[index++];
@@ -5251,6 +5273,12 @@
         }
         while(svg.children.length>index)svg.lastElementChild.remove();
         const d=segments.join(" ");if(path.getAttribute("d")!==d)path.setAttribute("d",d);
+        if(count){
+          let x1=sx/count,y1=sy/count,x2=ex/count,y2=ey/count;
+          // Opposing directions can cancel the mean; keep a non-degenerate gradient.
+          if(Math.hypot(x2-x1,y2-y1)<1){x1=first.start.x;y1=first.start.y;x2=first.end.x;y2=first.end.y;}
+          for(const [key,value] of [["x1",x1],["y1",y1],["x2",x2],["y2",y2]])if(gradient.getAttribute(key)!==String(value))gradient.setAttribute(key,value);
+        }
       }
 
       function renderMovementGuides() {
@@ -8060,7 +8088,7 @@
           // Preserve the existing movement marker/guide rendering, with no added motion.
           const movesKey=JSON.stringify([entry.moves,scale,state.distance,state.cameraX,state.cameraY]);
           if(movesKey!==visual.movesKey){
-            visual.movesKey=movesKey;visual.moveLayer.replaceChildren();
+            visual.movesKey=movesKey;clearMovementVisuals(visual.moveLayer,entry.moves.length>=48);
           for (const move of entry.moves) {
             const marker = document.createElement("span"); marker.className = "grid-point-marker"; marker.dataset.sharedMove = move.id;
             setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); visual.moveLayer.append(marker);
@@ -8165,8 +8193,8 @@
           for (const [text, accept] of [["Aceitar", true], ["Recusar", false]]) { const button = document.createElement("button"); button.type = "button"; button.textContent = text; button.disabled = movementDeciding; button.addEventListener("click", () => decideMovementRequests([request.id], accept)); card.append(button); }
           list.append(card);
         }
-        pendingMovementLayer.replaceChildren();
         const pendingMoves=pending.filter(r=>r.sceneId===activeSceneId&&r.gridSize===state.size).flatMap(request=>request.moves.map(move=>({request,move})));
+        clearMovementVisuals(pendingMovementLayer,pendingMoves.length>=48);
         for(const {request,move} of pendingMoves){
           const marker = document.createElement("span"); marker.className = "grid-point-marker"; marker.dataset.pendingMove = request.id;
           setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); pendingMovementLayer.append(marker);
