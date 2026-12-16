@@ -5,6 +5,24 @@ const MAX_LIGHTS=128,MAX_RADIUS=100,MIN_APERTURE=1,MAX_APERTURE=180;
 const radians=degrees=>degrees*Math.PI/180;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+// Uniform mode retains a short, smooth radial falloff at the outermost 8%.
+// Missing fields in older projects keep the original dynamic-distance behavior.
+const STATIC_DISTANCE_EDGE_RATIO=.92;
+function isDistanceDynamic(l){return l.dynamicDistance!==false;}
+function distanceFalloff(l,distance){
+ if(!(l.reach>0)||distance>=l.reach)return 0;
+ const t=clamp(distance/l.reach,0,1);
+ return smooth(isDistanceDynamic(l)?1-t:(1-t)/(1-STATIC_DISTANCE_EDGE_RATIO));
+}
+function distanceStops(l,opacity,scene=false){
+ const rgb=l.r+','+l.g+','+l.b;
+ if(isDistanceDynamic(l)&&scene)return [0,.5,1].map(t=>'rgba('+rgb+','+(l.power*opacity*(1-t))+') '+t*100+'%');
+ const positions=isDistanceDynamic(l)?[0,.25,.5,.75,1]:[0,STATIC_DISTANCE_EDGE_RATIO,.94,.96,.98,1];
+ return positions.map(t=>'rgba('+rgb+','+fmt(l.power*opacity*distanceFalloff(l,t*l.reach))+') '+fmt(t*100)+'%');
+}
+function distanceGradient(l,position,opacity,scene=false){
+ return 'radial-gradient(circle '+fmt(l.reach)+'px at '+position+', '+distanceStops(l,opacity,scene).join(', ')+')';
+}
 // The visible guide is the nominal cone, not the end of the penumbra.
 const INNER_CONE_RATIO=.95,OUTER_CONE_RATIO=1.30,DEFAULT_SOFTNESS=50;
 function coneProfile(l){const softness=clamp(l.softness??DEFAULT_SOFTNESS,0,100)/DEFAULT_SOFTNESS;const half=l.aperture/2;return {innerHalf:half*(1-(1-INNER_CONE_RATIO)*softness),outerHalf:half*(1+(OUTER_CONE_RATIO-1)*softness)};}
@@ -14,7 +32,8 @@ function validate(l){
  if(!l||typeof l.id!=='string'||!l.id||l.id.length>160||/[\\/]/.test(l.id)||['__proto__','constructor','prototype'].includes(l.id)||!['radial','focal'].includes(l.type)||typeof l.name!=='string'||!l.name.trim()||l.name.length>64||!Number.isFinite(l.x)||!Number.isFinite(l.y)||Math.abs(l.x)>1e9||Math.abs(l.y)>1e9||!/^#[0-9a-f]{6}$/i.test(l.color)||!Number.isInteger(l.intensity)||l.intensity<0||l.intensity>100||!Number.isInteger(l.radius)||l.radius<1||l.radius>MAX_RADIUS||typeof l.enabled!=='boolean'||typeof l.illuminateScene!=='boolean')throw Error('Iluminação inválida.');
  if(l.type==='focal'&&(!Number.isInteger(l.aperture)||l.aperture<MIN_APERTURE||l.aperture>MAX_APERTURE||!Number.isInteger(l.direction)||l.direction<0||l.direction>=360))throw Error('Abertura ou direção focal inválida.');
  if(l.type==='focal'&&l.softness!==undefined&&(!Number.isInteger(l.softness)||l.softness<0||l.softness>100))throw Error('Suavização focal inválida.');
- return {id:l.id,type:l.type,name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,radius:l.radius,enabled:l.enabled,illuminateScene:l.illuminateScene,...(l.type==='focal'?{aperture:l.aperture,direction:l.direction,...(l.softness!==undefined?{softness:l.softness}:{})}:{})};
+ if(l.dynamicDistance!==undefined&&typeof l.dynamicDistance!=='boolean')throw Error('Distância dinâmica inválida.');
+ return {id:l.id,type:l.type,name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,radius:l.radius,enabled:l.enabled,illuminateScene:l.illuminateScene,...(l.dynamicDistance!==undefined?{dynamicDistance:l.dynamicDistance}:{}),...(l.type==='focal'?{aperture:l.aperture,direction:l.direction,...(l.softness!==undefined?{softness:l.softness}:{})}:{})};
 }
 function validateList(list){if(!Array.isArray(list)||list.length>MAX_LIGHTS)throw Error('Limite de fontes de luz por cena excedido.');const seen=new Set();return list.map(l=>{const clean=validate(l);if(seen.has(clean.id))throw Error('ID de iluminação duplicado.');seen.add(clean.id);return clean;});}
 function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>{const profile=l.type==='focal'?coneProfile(l):null;return {...l,reach:l.radius*cell,power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(profile?{...profile,axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(profile.outerHalf)),planes:conePlanes(l.direction,profile.outerHalf),innerPlanes:conePlanes(l.direction,profile.innerHalf)}:{})};});}
@@ -98,16 +117,14 @@ function tokenLightPatch(l,rect){
    if(nearest>=r*r&&!(x>=0&&x<=width&&y>=0&&y<=height))return null;
   }
  }
- const rgb=l.r+','+l.g+','+l.b;
  // Interior footprints keep the inexpensive shared background; only the penumbra uses a mask.
  const masked=l.type==='focal'&&l.outerHalf>l.innerHalf&&l.innerPlanes.some(([nx,ny])=>-nx*x-ny*y+Math.min(0,nx*width)+Math.min(0,ny*height)<-1e-9);
- const stops=[0,.25,.5,.75,1].map(t=>{const v=1-t;return 'rgba('+rgb+','+fmt(l.power*.72*v*v*(3-2*v))+') '+(t*100)+'%';});
- return {id:l.id,gradient:'radial-gradient(circle '+fmt(r)+'px at '+fmt(x)+'px '+fmt(y)+'px, '+stops.join(', ')+')',clip:polygon?'polygon('+polygon.map(([a,b])=>fmt(a/width*100)+'% '+fmt(b/height*100)+'%').join(',')+')':null,mask:masked?focalMask(l,fmt(x)+'px '+fmt(y)+'px'):null};
+ return {id:l.id,gradient:distanceGradient(l,fmt(x)+'px '+fmt(y)+'px',.72),clip:polygon?'polygon('+polygon.map(([a,b])=>fmt(a/width*100)+'% '+fmt(b/height*100)+'%').join(',')+')':null,mask:masked?focalMask(l,fmt(x)+'px '+fmt(y)+'px'):null};
 }
 function tokenLightLayers(lights,rect){const out=[];for(const l of lights){const patch=tokenLightPatch(l,rect);if(patch)out.push(patch);}return out;}
 function sample(lights,x,y){
  let total=0,r=0,g=0,b=0;
- for(const l of lights){const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)continue;const distance=Math.hypot(dx,dy);if(distance>=l.reach||!insideBeam(l,dx,dy,distance))continue;const t=1-distance/l.reach,w=l.power*t*t*(3-2*t)*angularFalloff(l,dx,dy,distance);total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;}
+ for(const l of lights){const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)continue;const distance=Math.hypot(dx,dy);if(distance>=l.reach||!insideBeam(l,dx,dy,distance))continue;const w=l.power*distanceFalloff(l,distance)*angularFalloff(l,dx,dy,distance);total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;}
  if(total<.002)return null;
  return {color:'rgb('+Math.round(r/total)+','+Math.round(g/total)+','+Math.round(b/total)+')',opacity:Math.min(.72,total*.52),brightness:1+Math.min(1,total)*.55};
 }
@@ -141,7 +158,7 @@ function editorLinkEndpoints(anchor,position,width,height,markerRadius=18){
 }
 function create(o){
  const {dock,tool,list,palette,focalPalette,editor,markers,background,workspace,viewport}=o;
- const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
+ const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  let applyingDock=false,selected=null,sceneId=null,drag=null,paletteDrag=null,suppressClick=false,frame=0,motionFrame=false,lightingKey='',markerKey='',listKey='',activeLights=[],lit=new Set(),lastMotion=0,loading=false;
  const canEdit=()=>!loading&&o.canEdit(),getScene=()=>o.getScene(),lights=()=>getScene()?.lights||[];
  const current=()=>lights().find(l=>l.id===selected);
@@ -223,7 +240,7 @@ function create(o){
  function setLoading(value){loading=value;tool.disabled=value;if(value){dockSwitch.reset();closeEditor();}schedule();}
  function refreshEditor(){
   const l=current();if(!l||!canEdit()){closeEditor();return;}
-  title.textContent=l.name;color.value=l.color;intensity.value=intensityNumber.value=String(l.intensity);radius.value=radiusNumber.value=String(l.radius);enabled.checked=l.enabled;illuminateScene.checked=l.illuminateScene;
+  title.textContent=l.name;color.value=l.color;intensity.value=intensityNumber.value=String(l.intensity);radius.value=radiusNumber.value=String(l.radius);enabled.checked=l.enabled;illuminateScene.checked=l.illuminateScene;if(dynamicDistance)dynamicDistance.checked=isDistanceDynamic(l);
   const focal=l.type==='focal';focalControls.hidden=!focal;focalControls.inert=!focal;
   if(focal){aperture.value=apertureNumber.value=String(l.aperture);direction.value=directionNumber.value=String(l.direction);if(softness&&softnessNumber)softness.value=softnessNumber.value=String(l.softness??DEFAULT_SOFTNESS);}
  }
@@ -245,7 +262,7 @@ function create(o){
   if(!scene){o.ensureScene();scene=getScene();}if(!scene)return;
   scene.lights??=[];let n=1;const prefix=type==='focal'?'Focal':'Radial',names=new Set(scene.lights.map(l=>l.name));while(names.has(prefix+' '+n))n++;
   const world=o.world(),p=point||{x:world.width/2,y:world.height/2};
-  const l=validate({id:'light~'+crypto.randomUUID(),type,name:prefix+' '+n,x:Math.round(clamp(p.x,0,world.width)*10)/10,y:Math.round(clamp(p.y,0,world.height)*10)/10,color:'#ffcf89',intensity:70,radius:6,enabled:true,illuminateScene:false,...(type==='focal'?{aperture:60,direction:0,softness:DEFAULT_SOFTNESS}:{})});
+  const l=validate({id:'light~'+crypto.randomUUID(),type,name:prefix+' '+n,x:Math.round(clamp(p.x,0,world.width)*10)/10,y:Math.round(clamp(p.y,0,world.height)*10)/10,color:'#ffcf89',intensity:70,radius:6,enabled:true,illuminateScene:false,dynamicDistance:true,...(type==='focal'?{aperture:60,direction:0,softness:DEFAULT_SOFTNESS}:{})});
   scene.lights.push(l);openEditor(l.id);schedule();
  }
  function move(id,p){if(!canEdit()||o.isMoving())return;const l=lights().find(l=>l.id===id);if(!l)return;const world=o.world();l.x=Math.round(clamp(p.x,0,world.width)*10)/10;l.y=Math.round(clamp(p.y,0,world.height)*10)/10;schedule();}
@@ -301,12 +318,12 @@ function create(o){
   if(selected&&!current())closeEditor();
   const key=JSON.stringify([cell,items]);
   if(key!==lightingKey){lightingKey=key;activeLights=prepare(items,cell);
-   const sceneLights=activeLights.filter(l=>l.illuminateScene),layers=sceneLights.filter(l=>l.type==='radial').map(l=>'radial-gradient(circle '+l.reach+'px at '+l.x+'px '+l.y+'px, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.60)+') 0%, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.30)+') 50%, transparent 100%)');
+   const sceneLights=activeLights.filter(l=>l.illuminateScene),layers=sceneLights.filter(l=>l.type==='radial').map(l=>distanceGradient(l,fmt(l.x)+'px '+fmt(l.y)+'px',.60,true));
    background.style.backgroundImage=layers.join(',')||'none';background.hidden=!sceneLights.length;
    const focals=sceneLights.filter(l=>l.type==='focal'),wanted=new Set(focals.map(l=>l.id));
    for(const [id,node] of focalNodes)if(!wanted.has(id)){node.remove();focalNodes.delete(id);}
    for(const l of focals){let node=focalNodes.get(l.id);if(!node){node=document.createElement('span');node.className='scene-focal-light';background.append(node);focalNodes.set(l.id,node);}
-    const mask=focalMask(l),size=l.reach*2+'px',gradient='radial-gradient(circle '+l.reach+'px at center, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.60)+') 0%, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.30)+') 50%, transparent 100%)';
+    const mask=focalMask(l),size=l.reach*2+'px',gradient=distanceGradient(l,'center',.60,true);
     Object.assign(node.style,{left:l.x-l.reach+'px',top:l.y-l.reach+'px',width:size,height:size,backgroundImage:gradient,maskImage:mask,webkitMaskImage:mask});
    }
   }
@@ -341,12 +358,12 @@ function create(o){
   range.addEventListener('input',()=>{if((key==='aperture'||key==='direction'||key==='softness')&&current()?.type!=='focal')return;number.value=range.value;mutate({[key]:Number(range.value)});});
   number.addEventListener('change',()=>{if((key==='aperture'||key==='direction'||key==='softness')&&current()?.type!=='focal')return;const n=clamp(Math.round(Number(number.value)||min),min,max);range.value=number.value=String(n);mutate({[key]:n});});
  }
- enabled.addEventListener('change',()=>mutate({enabled:enabled.checked}));illuminateScene.addEventListener('change',()=>mutate({illuminateScene:illuminateScene.checked}));
+ enabled.addEventListener('change',()=>mutate({enabled:enabled.checked}));illuminateScene.addEventListener('change',()=>mutate({illuminateScene:illuminateScene.checked}));dynamicDistance?.addEventListener('change',()=>mutate({dynamicDistance:dynamicDistance.checked}));
  by('light-close').addEventListener('click',()=>{closeEditor();markerKey=listKey='';schedule();});
  by('light-remove').addEventListener('click',()=>{if(!canEdit()||!current())return;const scene=getScene();scene.lights=scene.lights.filter(l=>l.id!==selected);editorPositions.delete(editorPositionKey());closeEditor();schedule();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&canEdit()&&(selected||dockSwitch.requested('lights'))){if(selected){closeEditor();markerKey=listKey='';schedule();}else dockSwitch.request('lights',false);e.preventDefault();e.stopImmediatePropagation();}},true);
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);
