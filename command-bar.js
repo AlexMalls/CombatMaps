@@ -57,7 +57,7 @@
       animation.id = 'command-identify';
     }
     function syncSelection() {
-      rows.forEach((row, token) => row.button.setAttribute('aria-pressed', String(selection.tokens.has(token))));
+      rows.forEach((row, token) => updateAttrs(row.button,{'aria-pressed':selection.tokens.has(token)}));
       const count = selection.tokens.size;
       document.getElementById('command-count').textContent = `${count} selecionado${count === 1 ? '' : 's'}`;
       bar.querySelectorAll('[data-command-action]').forEach(button => { button.disabled = !canEdit() || !count || options.isMoving(); });
@@ -134,27 +134,52 @@
       refreshStatusOptions(); syncSelection();
     }
     function clearDrawings() { group.replaceChildren(); drawings.clear(); }
+    function updateAttrs(node, attrs) {
+      for (const [key,value] of Object.entries(attrs)) {
+        if (node.getAttribute(key) !== String(value)) node.setAttribute(key,value);
+      }
+    }
     function renderLinks() {
       frame=0;
       if (!open || !showLinks.checked) { clearDrawings(); return; }
       const active = new Set(selection.tokens); if (hovered) active.add(hovered);
-      drawings.forEach((drawing, token) => { if (!active.has(token) || options.getInfo(token)?.life <= 0 || !token.isConnected) { drawing.line.remove(); drawing.outline.remove(); drawings.delete(token); } });
-      const viewport=list.getBoundingClientRect();
+      // Meça tudo antes de alterar o SVG, sem forçar layout entre tokens.
+      const viewport=list.getBoundingClientRect(), map=options.getMapRect(), rect=links.getBoundingClientRect();
+      const visible = new Map();
       active.forEach(token => {
         if (!rows.has(token) || options.getInfo(token)?.life <= 0 || !token.isConnected) return;
+        const anchor=token.getBoundingClientRect(), row=rows.get(token).button.getBoundingClientRect();
+        const fade=visibilityFade(row,viewport,orientation);
+        const onMap=anchor.right>map.left && anchor.left<map.right && anchor.bottom>map.top && anchor.top<map.bottom;
+        if (onMap || fade) visible.set(token, {
+          outline:onMap ? options.getOutline(anchor,rect) : null,
+          line:fade ? {...options.getLink(anchor,row,rect), opacity:fade} : null
+        });
+      });
+      // Em grupos grandes, evite repintar todos os contornos a cada quadro do gradiente.
+      updateAttrs(group,{stroke:selection.tokens.size >= 32 ? '#ace2db' : 'url(#command-spectrum)'});
+      drawings.forEach((drawing,token) => {
+        if (visible.has(token)) return;
+        drawing.line?.remove(); drawing.outline?.remove(); drawings.delete(token);
+      });
+      visible.forEach(({outline,line},token) => {
         let drawing=drawings.get(token);
-        if (!drawing) {
-          const line=svgNode('line',{stroke:'url(#command-spectrum)',class:'command-bar__link'}), outline=svgNode('rect',{stroke:'url(#command-spectrum)',class:'command-bar__outline',fill:'none'});
-          group.append(line,outline);drawing={line,outline};drawings.set(token,drawing);
-        }
-        const tokenRect=token.getBoundingClientRect(), rowRect=rows.get(token).button.getBoundingClientRect();
-        const outline=options.getOutline(tokenRect), endpoints=options.getLink(tokenRect,{x:rowRect.left,y:rowRect.top,width:rowRect.width,height:rowRect.height});
-        for (const [k,v] of Object.entries(outline)) drawing.outline.setAttribute(k,v);
-        for (const [k,v] of Object.entries(endpoints)) drawing.line.setAttribute(k,v);
-        drawing.line.style.opacity=String(visibilityFade(rowRect,viewport,orientation));
-        // O token conserva seu contorno mesmo quando o registro sai da rolagem.
-        const map=options.getMapRect();
-        drawing.outline.style.opacity=String(tokenRect.right>map.left && tokenRect.left<map.right && tokenRect.bottom>map.top && tokenRect.top<map.bottom ? 1 : 0);
+        if (!drawing) { drawing={}; drawings.set(token,drawing); }
+        if (outline) {
+          if (!drawing.outline) {
+            drawing.outline=svgNode('rect',{class:'command-bar__outline',fill:'none'});
+            group.append(drawing.outline);
+          }
+          updateAttrs(drawing.outline,outline);
+        } else if (drawing.outline) { drawing.outline.remove(); drawing.outline=null; }
+        if (line) {
+          if (!drawing.line) {
+            // visibilityFade já suaviza a borda da lista conforme a posição do cartão.
+            drawing.line=svgNode('line',{class:'command-bar__link',style:'transition:none'});
+            group.append(drawing.line);
+          }
+          updateAttrs(drawing.line,line);
+        } else if (drawing.line) { drawing.line.remove(); drawing.line=null; }
       });
       if (options.isMoving() || bar.getAnimations().length) schedule();
     }
@@ -194,7 +219,12 @@
       const token=tokenFromElement(document.elementFromPoint(x,y));
       if (!token) return;
       const order=[...rows.keys()],index=order.indexOf(token),from=gesture.lastIndex;
-      for(let i=Math.min(from,index);i<=Math.max(from,index);i++)setSelected(order[i],gesture.select,false);
+      let changed=false;
+      for(let i=Math.min(from,index);i<=Math.max(from,index);i++) {
+        if (!order[i] || selection.tokens.has(order[i]) === gesture.select) continue;
+        selection.toggle(order[i]); changed=true;
+      }
+      if (changed) { clearMovement(); syncSelection(); }
       gesture.lastIndex=index;
     }
     function autoScroll() {
