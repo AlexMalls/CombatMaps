@@ -5234,24 +5234,23 @@
 
       // One SVG path for the entire formation, with all distances preserved.
       function renderMassMovementGuides(host,moves) {
-        const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-        svg.setAttribute("class","mass-movement-guides");
-        svg.setAttribute("aria-hidden","true");
-        const path=document.createElementNS(svg.namespaceURI,"path");
-        const segments=[],scale=getCameraScale(),geometry={cell:state.size,origin:getGridOrigin()};
-        svg.append(path);
+        let svg=host.querySelector(":scope > .mass-movement-guides");
+        if(!svg){svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("class","mass-movement-guides");svg.setAttribute("aria-hidden","true");svg.append(document.createElementNS(svg.namespaceURI,"path"));host.append(svg);}
+        const path=svg.firstElementChild,segments=[],scale=getCameraScale(),geometry={cell:state.size,origin:getGridOrigin()};
+        let index=1;
         for(const {from,to} of moves){
           const a=getGridFootprintRect(from.col,from.row,from.size,geometry),b=getGridFootprintRect(to.col,to.row,to.size,geometry);
           const start=getRectEdgePointToward(a,b.centerX,b.centerY),end=getRectEdgePointToward(b,a.centerX,a.centerY);
           if(Math.hypot(end.x-start.x,end.y-start.y)>=6)segments.push("M"+start.x+" "+start.y+"L"+end.x+" "+end.y);
           const text=rulerNumberFormat.format(Math.max(Math.abs(to.col-from.col),Math.abs(to.row-from.row)));
           const pos=getRulerLabelPosition({x:a.centerX,y:a.centerY},{x:b.centerX,y:b.centerY},text.length*9/scale,18/scale,12/scale);
-          const label=document.createElementNS(svg.namespaceURI,"text");
-          label.setAttribute("x",pos.x);label.setAttribute("y",pos.y);
-          label.setAttribute("font-size",15/scale);label.textContent=text;svg.append(label);
+          let label=svg.children[index++];
+          if(!label){label=document.createElementNS(svg.namespaceURI,"text");svg.append(label);}
+          for(const [key,value] of [["x",pos.x],["y",pos.y],["font-size",15/scale]])if(label.getAttribute(key)!==String(value))label.setAttribute(key,value);
+          if(label.textContent!==text)label.textContent=text;
         }
-        path.setAttribute("d",segments.join(" "));
-        host.append(svg);
+        while(svg.children.length>index)svg.lastElementChild.remove();
+        const d=segments.join(" ");if(path.getAttribute("d")!==d)path.setAttribute("d",d);
       }
 
       function renderMovementGuides() {
@@ -5264,8 +5263,11 @@
         const key=JSON.stringify([state.size,origin,scale,moves.map(({from,to})=>[from.col,from.row,from.size,to.col,to.row,to.size])]);
         if(movementGuidesLayer.dataset.renderKey===key)return;
         movementGuidesLayer.dataset.renderKey=key;
+        if(moves.length>=48){
+          if(!movementGuidesLayer.querySelector(":scope > .mass-movement-guides"))movementGuidesLayer.textContent="";
+          renderMassMovementGuides(movementGuidesLayer,moves);return;
+        }
         movementGuidesLayer.textContent="";
-        if(moves.length>=48){renderMassMovementGuides(movementGuidesLayer,moves);return;}
         for(const {from,to} of moves){
           appendMovementDistanceLabel(movementGuidesLayer,from,to);
           const sourceRect=getGridFootprintRect(from.col,from.row,from.size),targetRect=getGridFootprintRect(to.col,to.row,to.size);
@@ -5280,12 +5282,15 @@
 
       function updateGridPointMarkers() {
         const order=getSelectionReferenceOrder();
+        const geometry=[state.size,workspaceLayers.clientWidth,workspaceLayers.clientHeight].join(",");
+        const layout={cell:state.size,origin:getGridOrigin()};
         while(gridPointMarkers.length>order.length)gridPointMarkers.pop().element.remove();
         gridPointMarkers.forEach((marker,index)=>{
           const selectionIndex=marker.selectionIndex??index,token=order[selectionIndex];
           if(!token)return;
           marker.size=getTokenGridState(token).size;
-          setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1);
+          const geometryKey=[marker.col,marker.row,marker.size,selectionIndex,geometry].join(",");
+          if(marker.previewGeometryKey!==geometryKey){marker.previewGeometryKey=geometryKey;setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1,layout);}
         });
         renderMovementGuides();
         if(!tokenActionMenu.hidden)syncTokenActionMenu();
@@ -5914,7 +5919,7 @@
           const changed=marker.col!==value.col||marker.row!==value.row||marker.size!==value.size||marker.selectionIndex!==selectionIndex;
           if(changed){Object.assign(marker,{col:value.col,row:value.row,size:value.size,selectionIndex});delete marker.requestId;}
           const geometryKey=[marker.col,marker.row,marker.size,selectionIndex,geometry].join(",");
-          if(marker.previewGeometryKey!==geometryKey){marker.previewGeometryKey=geometryKey;setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1,layout);}
+          if(changed||marker.previewGeometryKey!==geometryKey){marker.previewGeometryKey=geometryKey;setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1,layout);}
           next.push(marker);
         });
         byIndex.forEach(marker=>marker.element.remove());
