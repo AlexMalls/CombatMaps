@@ -693,6 +693,7 @@
     .token-status__name { margin: 0 0 var(--space-2); color: var(--color-text-subtle); font-size: var(--font-size-small); font-weight: 500; }
     .token-status__data { display: grid; grid-template-columns: auto 1fr; gap: var(--space-2) var(--space-4); margin: 0; font-size: var(--font-size-label); }
     .token-status__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-3); }
+    .token-status__actions[hidden], .token-action-menu__item[hidden], .command-bar__action[hidden] { display: none !important; }
     .token-status__actions .ui-button { padding-inline: var(--space-2); }
     .token-status__data dt { color: var(--color-text-muted); }
     .token-status__data dd { margin: 0; text-align: right; color: var(--color-highlight); }
@@ -1531,6 +1532,7 @@
       </div>
       <section id="token-action-menu" class="ui-panel token-action-menu" role="menu" aria-label="Ações dos tokens selecionados" hidden>
         <button id="token-action-move" class="ui-button token-action-menu__item" type="button" role="menuitem">Mover</button>
+        <button id="token-action-status" class="ui-button token-action-menu__item" type="button" role="menuitem">Status</button>
         <button id="token-action-delete" class="ui-button token-action-menu__item" type="button" role="menuitem" aria-keyshortcuts="Delete" data-master-only hidden>Excluir</button>
       </section>
 
@@ -2117,6 +2119,8 @@
       const lassoPath = document.getElementById("token-lasso-path");
       const tokenActionMenu = document.getElementById("token-action-menu");
       const tokenActionMove = document.getElementById("token-action-move");
+      const tokenActionStatus = document.getElementById("token-action-status");
+      let tokenActionAnchor = null;
       const formationMagic = document.getElementById("formation-magic");
       const formationMagicCanvas = document.getElementById("formation-magic-canvas");
       const formationMagicGuide = document.getElementById("formation-magic-guide");
@@ -2197,6 +2201,8 @@
         return (1 - Math.min(1, Math.max(0, info.life / info.maxLife))) * 100;
       }
 
+      function canEditTokenLife() { return browserPreferences.role === "master" && isMasterMode(); }
+
       function updateTokenHealthVisuals(token) {
         const info = getTokenInfo(token);
         if (!info) return;
@@ -2205,8 +2211,11 @@
         const panel = tokenStatusPanels.get(info.id);
         if (panel) {
           panel.life.textContent = tokenLifeFormat.format(info.life);
-          panel.subtract.disabled = info.life <= 0;
-          panel.add.disabled = info.life >= info.maxLife;
+          const editable = canEditTokenLife();
+          panel.actions.hidden = !editable;
+          panel.actions.inert = !editable;
+          panel.subtract.disabled = !editable || info.life <= 0;
+          panel.add.disabled = !editable || info.life >= info.maxLife;
         }
       }
 
@@ -2244,8 +2253,15 @@
         token.tabIndex = 0;
       }
 
+      function settleDeadToken(token) {
+        cancelTokenDeath(token);
+        token.dataset.dead = "true";
+        token.setAttribute("aria-hidden", "true");
+        token.tabIndex = -1;
+      }
+
       function playTokenDeletion(token) {
-        if (!token.isConnected || token.dataset.dead === "true" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!token.isConnected || getTokenInfo(token)?.life <= 0 || token.dataset.dead === "true" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         // Keep only a visual copy, so the removed unit cannot be selected or saved.
         const puff = document.createElement("span");
         puff.className = "token-death-puff";
@@ -2275,6 +2291,7 @@
         token.setAttribute("aria-hidden", "true");
         token.tabIndex = -1;
         if (token.contains(document.activeElement)) document.activeElement.blur();
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) { settleDeadToken(token); return; }
         const death = { timers: [], puff: null };
         tokenDeaths.set(token, death);
         const later = (delay, callback) => death.timers.push(window.setTimeout(() => {
@@ -2314,7 +2331,7 @@
 
       function changeTokenLife(token, amount) {
         const info = getTokenInfo(token);
-        if (!info || state.isMoving) return false;
+        if (!canEditTokenLife() || !info || !token.isConnected || info.life <= 0 || state.isMoving) return false;
         const beforeLife = info.life;
         const afterLife = Math.min(info.maxLife, Math.max(0, beforeLife + amount));
         if (beforeLife === afterLife) return false;
@@ -2390,7 +2407,7 @@
           outline.classList.add("token-status-outline");
           tokenStatusLinks.append(link, outline);
           // Destaque de consulta independente de data-selected e da seleção de movimento.
-          panel = { token, element, life, status, link, spectrum, outline, subtract, add };
+          panel = { token, element, life, status, link, spectrum, outline, actions, subtract, add };
           tokenStatusPanels.set(info.id, panel);
           element.addEventListener("pointerdown", event => beginTokenStatusDrag(event, panel));
           element.addEventListener("pointermove", event => { event.stopPropagation(); moveTokenStatusDrag(event); });
@@ -2619,7 +2636,7 @@
       }
 
       function applyCommandBatch(selected, kind, value) {
-        if (!isMasterMode()) return 0;
+        if (!canEditTokenLife()) return 0;
         if (state.isMoving) return 0;
         const available = new Set(tokens);
         const changes = CommandBar.planBatch(selected.filter(token => available.has(token)), getTokenInfo, kind, value);
@@ -4724,7 +4741,7 @@
         syncToolsUI();
         const count = movementHistory.length;
         const redoCount = movementRedoHistory.length;
-        const unavailable = state.isMoving || count === 0;
+        const unavailable = state.isMoving || count === 0 || (!canEditTokenLife() && ["command", "health", "spawn", "spawn-group"].includes(movementHistory.at(-1)?.kind));
         movementHistoryUndoButton.disabled = unavailable;
         movementHistoryUndoButton.setAttribute("aria-disabled", String(unavailable));
 
@@ -4797,7 +4814,7 @@
           return false;
         }
 
-        if (movementHistory.at(-1)?.kind === "command" && !isMasterMode()) return false;
+        if (["command", "health", "spawn", "spawn-group"].includes(movementHistory.at(-1)?.kind) && !canEditTokenLife()) return false;
         const entry = movementHistory.pop();
         if (entry.kind === "spawn-group") {
           cancelWorkspaceGestures("colagem desfeita");
@@ -4889,7 +4906,7 @@
           return false;
         }
 
-        if (movementRedoHistory.at(-1)?.kind === "command" && !isMasterMode()) return false;
+        if (["command", "health", "spawn", "spawn-group"].includes(movementRedoHistory.at(-1)?.kind) && !canEditTokenLife()) return false;
         const entry = movementRedoHistory.pop();
         if (entry.kind === "spawn-group") {
           if (!entry.items.every(item => canPlaceTokenFootprint(item.cell))) {
@@ -5110,6 +5127,8 @@
         const autosave = document.getElementById("project-autosave");
         if (!master && !autosave.checked) { autosave.checked = true; autosave.dispatchEvent(new Event("change")); }
         syncGridAppearanceControls();
+        for (const panel of tokenStatusPanels.values()) updateTokenHealthVisuals(panel.token);
+        document.querySelectorAll(".command-bar__action").forEach(node => { node.hidden = !master; node.inert = !master; });
         commandBar?.refresh();
         for (const id of ["grid-distance", "grid-value", "grid-size", "grid-size-value", "scene-grid-distance", "scene-grid-value", "scene-grid-size", "scene-grid-size-value"]) {
           const control = document.getElementById(id); if (!control) continue;
@@ -5351,6 +5370,8 @@
       }
 
       function syncTokenActionMenu() {
+        tokenActionStatus.hidden = state.touchMode;
+        tokenActionStatus.disabled = !hasSelectedToken();
         const ready = canExecuteMoveSelection();
 
         if (!state.touchMode && !ready) {
@@ -5390,6 +5411,7 @@
       }
 
       function closeTokenActionMenu() {
+        tokenActionAnchor = null;
         tokenActionMenu.hidden = true;
       }
 
@@ -5421,12 +5443,13 @@
         return true;
       }
 
-      function openTokenActionMenuAtClient(clientX, clientY) {
+      function openTokenActionMenuAtClient(clientX, clientY, anchor = null) {
         if (!hasSelectedToken()) {
           debugLog("action", "menu de ações ignorado: nenhum token selecionado");
           return;
         }
         debugLog("action", "abrindo menu de ações", { x: Math.round(clientX), y: Math.round(clientY), selected: getSelectedTokensInNumberOrder().length, destinations: gridPointMarkers.length });
+        tokenActionAnchor = anchor || getSelectedTokensInNumberOrder()[0] || null;
         tokenActionMenu.hidden = false;
         syncTokenActionMenu();
         const rect = workspaceCard.getBoundingClientRect();
@@ -5781,10 +5804,11 @@
             event.preventDefault();
             return;
           }
-          if (token.dataset.selected === "true") {
+          if (getTokenInfo(token)?.life > 0 && !hasPriorityTool()) {
             event.preventDefault();
             event.stopPropagation();
-            openTokenActionMenuAtClient(event.clientX, event.clientY);
+            if (token.dataset.selected !== "true") selectTokenSet([token]);
+            openTokenActionMenuAtClient(event.clientX, event.clientY, token);
           }
         });
         token.addEventListener("keydown", event => {
@@ -7276,14 +7300,15 @@
 
       function constrainWorkspaceCell(requestedCell) {
         if (state.isMoving) return state.size;
-        const plan = planWorkspaceLayout(tokens.map(getTokenGridState),
+        const plan = planWorkspaceLayout(tokens.filter(token => getTokenInfo(token)?.life > 0).map(getTokenGridState),
           workspaceLayers.clientWidth, workspaceLayers.clientHeight, requestedCell);
         return plan?.cell ?? state.size;
       }
 
       function applyWorkspaceLayout(cell) {
         if (state.isMoving) return;
-        const current = tokens.map(getTokenGridState);
+        const living = tokens.filter(token => getTokenInfo(token)?.life > 0);
+        const current = living.map(getTokenGridState);
         const plan = planWorkspaceLayout(current, workspaceLayers.clientWidth, workspaceLayers.clientHeight, cell);
         if (!plan) return;
         const relocated = plan.positions.some((position, index) =>
@@ -7299,8 +7324,8 @@
         }
         if (relocated) {
           plan.positions.forEach((position, index) => {
-            tokens[index].dataset.gridCol = String(position.col);
-            tokens[index].dataset.gridRow = String(position.row);
+            living[index].dataset.gridCol = String(position.col);
+            living[index].dataset.gridRow = String(position.row);
           });
         }
         appliedWorkspaceGeometry = geometry;
@@ -7388,6 +7413,13 @@
       debugEnabledCheckbox.addEventListener("change", () => setDebugEnabled(debugEnabledCheckbox.checked));
       movementHistoryUndoButton.addEventListener("click", () => undoLastMovement());
       tokenActionMove.addEventListener("click", () => executeMoveSelection());
+      tokenActionStatus.addEventListener("click", () => {
+        const token = tokenActionAnchor || getSelectedTokensInNumberOrder()[0];
+        if (!tokenActionMenu.hidden && token?.isConnected && getTokenInfo(token)?.life > 0) {
+          closeTokenActionMenu();
+          openStatusForToken(token);
+        }
+      });
       document.getElementById("token-action-delete").addEventListener("click", () => {
         if (!tokenActionMenu.hidden) deleteSelectedTokens();
       });
@@ -7590,7 +7622,7 @@
       renderSceneDock();
       commandBar = CommandBar.create({
         getMapSelection: getSelectedTokensInNumberOrder,
-        canEdit: () => isMasterMode(),
+        canEdit: canEditTokenLife,
         getTokens: () => tokens,
         getInfo: getTokenInfo,
         getName: token => { const info = getTokenInfo(token); return `${TOKEN_TYPES[info?.typeId]?.name || "Token"} · ${info?.id?.split("~")[0] || ""}`; },
@@ -7620,7 +7652,7 @@
         const saveToken = token => { const info = getTokenInfo(token); return info ? { id: info.id, typeId: info.typeId, ...getTokenGridState(token), life: info.life, maxLife: info.maxLife, status: info.status } : null; };
         const saveScene = scene => {
           const { id, name, canvas, grid, backgroundUrl, fileName, fileSize, imageRect } = scene;
-          return { id, name, canvas, grid: scene.id === activeSceneId ? getSceneGridSettings() : grid, backgroundUrl: cloudImagePath(backgroundUrl), fileName, fileSize, imageRect, tokens: (scene.id === activeSceneId ? tokens : scene.workspaceTokens || []).map(saveToken).filter(t => t && t.life > 0) };
+          return { id, name, canvas, grid: scene.id === activeSceneId ? getSceneGridSettings() : grid, backgroundUrl: cloudImagePath(backgroundUrl), fileName, fileSize, imageRect, tokens: (scene.id === activeSceneId ? tokens : scene.workspaceTokens || []).map(saveToken).filter(Boolean) };
         };
         const settings = {};
         ["visible", "absolute", "distance", "opacity", "size", "cameraZoom", "touchMode", "masterMode", "debugEnabled", "blockSensitivity"].forEach(key => settings[key] = state[key]);
@@ -7646,12 +7678,13 @@
         nextTokenTypeId = counter(project.types, "custom-"); nextSceneId = counter(project.scenes, "scene-"); nextMapId = counter(project.maps, "map-"); nextStatusId = counter(project.statuses, "status-");
         statusTypes.splice(0, statusTypes.length, ...project.statuses);
         function restoreScene(scene) {
-          const workspaceTokens = (scene.tokens || []).filter(t => t.life > 0).map(saved => {
+          const workspaceTokens = (scene.tokens || []).map(saved => {
             const token = buildTokenInstance(saved.typeId, saved), temporaryId = tokenIds.get(token);
             tokenData.delete(temporaryId); tokenIds.delete(token);
             token.id = `token-${saved.id}`; token.dataset.tokenId = saved.id;
             token.dataset.gridSize = String(saved.size);
             Object.assign(registerTokenData(token), { life: saved.life, maxLife: saved.maxLife, status: saved.status }); updateTokenHealthVisuals(token);
+            if (saved.life === 0) settleDeadToken(token);
             return token;
           });
           return { ...scene, backgroundUrl: cloudImageUrl(scene.backgroundUrl), workspaceTokens };
@@ -7693,6 +7726,7 @@
         token.id = `token-${saved.id}`; token.dataset.tokenId = saved.id; token.dataset.gridSize = String(saved.size);
         Object.assign(registerTokenData(token), { life: saved.life, maxLife: saved.maxLife, status: saved.status });
         updateTokenHealthVisuals(token);
+        if (saved.life === 0) settleDeadToken(token);
         return token;
       }
       const remoteMovementTimers = new WeakMap();
@@ -7729,11 +7763,12 @@
         const wanted = new Set();
         function updateScene(saved, existing) {
           const { tokens: savedTokens = [], ...metadata } = saved;
-          const workspaceTokens = savedTokens.filter(value => value.life > 0).map(value => {
+          const workspaceTokens = savedTokens.map(value => {
             wanted.add(value.id);
             let token = units.get(value.id);
-            if (token && getTokenInfo(token)?.typeId !== value.typeId) { closeTokenStatus(token); token.remove(); tokenData.delete(value.id); tokenIds.delete(token); token = null; }
-            if (token?.isConnected && saved.id === activeSceneId && oldScene?.grid.size === saved.grid.size &&
+            if (token && getTokenInfo(token)?.typeId !== value.typeId) { cancelTokenDeath(token); closeTokenStatus(token); token.remove(); tokenData.delete(value.id); tokenIds.delete(token); token = null; }
+            const previousLife = token ? getTokenInfo(token)?.life : undefined;
+            if (token?.isConnected && previousLife > 0 && value.life > 0 && saved.id === activeSceneId && oldScene?.grid.size === saved.grid.size &&
                 Number(token.dataset.gridSize) === value.size &&
                 (Number(token.dataset.gridCol) !== value.col || Number(token.dataset.gridRow) !== value.row)) animateRemoteMovement(token);
             if (!token) token = createPersistedToken(value);
@@ -7742,6 +7777,11 @@
             const image = token.querySelector(".token__image"), source = TOKEN_TYPES[value.typeId].image;
             if (image.getAttribute("src") !== source) image.src = source;
             updateTokenHealthVisuals(token);
+            // A morte é uma mudança de vida, não uma exclusão. Não repetir em snapshots iguais.
+            if (previousLife > 0 && value.life === 0) {
+              if (token.parentElement === workspaceLayers && saved.id === activeSceneId) beginTokenDeath(token);
+              else settleDeadToken(token);
+            } else if (previousLife === 0 && value.life > 0) cancelTokenDeath(token);
             const panel = tokenStatusPanels.get(value.id); if (panel) panel.status.textContent = value.status;
             return token;
           });
