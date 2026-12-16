@@ -101,3 +101,43 @@ test('focal endpoint supports full rotation and independent distance, including 
  for(let direction=0;direction<360;direction++){const light=focal({direction,radius:13});assert.deepEqual(Lighting.focalAim(light,Lighting.focalTip(light,48),48),{direction,radius:13});}
  assert.match(Lighting.focalOutline(focal({aperture:180}),48),/^M 100 100 L .* A 288 288 0 0 1 .* Z$/);
 });
+
+test('focal cone illuminates a token corner even when its center is outside',()=>{
+ const [beam]=Lighting.prepare([focal({x:0,y:0,aperture:90,radius:10})],48);
+ const rect={left:100,top:110,width:48,height:48};
+ assert.equal(Lighting.sample([beam],124,134),null);
+ assert.ok(Lighting.sample([beam],140,120));
+ const patch=Lighting.tokenLightPatch(beam,rect);
+ assert.ok(patch);assert.match(patch.clip,/^polygon\(/);
+ assert.match(patch.gradient,/at -100px -110px/);
+ assert.equal(Lighting.tokenLightPatch(beam,{left:100,top:150,width:48,height:48}),null);
+});
+test('very narrow focal beam crossing a footprint works without any sampled corner or center',()=>{
+ const [beam]=Lighting.prepare([focal({x:0,y:0,aperture:1,radius:10})],48);
+ const rect={left:100,top:-12,width:48,height:48};
+ for(const x of [100,124,148])for(const y of [-12,12,36])assert.equal(Lighting.sample([beam],x,y),null);
+ const patch=Lighting.tokenLightPatch(beam,rect);
+ assert.ok(patch?.clip);
+});
+test('radial range can reach only a corner and retains continuous falloff, without tinting the whole image',()=>{
+ const [radial]=Lighting.prepare([light({x:0,y:0,radius:3})],48);
+ assert.equal(Lighting.sample([radial],124,124),null);
+ const patch=Lighting.tokenLightPatch(radial,{left:100,top:100,width:48,height:48});
+ assert.ok(patch);assert.equal(patch.clip,null);
+ assert.match(patch.gradient,/circle 144px at -100px -100px/);
+ assert.match(patch.gradient,/rgba\(255,207,137,0\) 100%/);
+ assert.equal(Lighting.tokenLightPatch(radial,{left:110,top:110,width:48,height:48}),null);
+});
+test('fully covered focal footprints avoid extra clip nodes, and mixed patches retain independent colors',()=>{
+ const beams=Lighting.prepare([focal({x:0,y:0,aperture:180,color:'#ff0000',radius:10}),light({x:0,y:0,color:'#0000ff',radius:10})],48);
+ const rect={left:100,top:-24,width:48,height:48},patches=Lighting.tokenLightLayers(beams,rect);
+ assert.equal(patches.length,2);assert.ok(patches.every(p=>p.clip===null));
+ assert.match(patches[0].gradient,/rgba\(255,0,0,/);assert.match(patches[1].gradient,/rgba\(0,0,255,/);
+ assert.deepEqual(Lighting.tokenLightLayers([],rect),[]);
+ assert.equal(Lighting.tokenLightPatch(beams[0],{left:-100,top:-24,width:48,height:48}),null);
+});
+test('large scene renders only intersecting light patches',()=>{
+ const lights=Lighting.prepare(Array.from({length:16},(_,i)=>i%2?focal({id:'f'+i,x:i*120,y:100,direction:i*20}):light({id:'r'+i,x:i*120,y:100})),48);
+ let count=0;for(let i=0;i<1000;i++){const p=Lighting.tokenLightLayers(lights,{left:i%50*48,top:Math.floor(i/50)*48,width:48,height:48});count+=p.length;}
+ assert.ok(count>0&&count<16000);
+});
