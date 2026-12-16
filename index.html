@@ -1773,6 +1773,12 @@
   </main>
   <dialog id="user-role-dialog" aria-label="Escolher usuário">
     <div class="user-role-actions"><button type="button" data-user-role="master">MESTRE</button><button type="button" data-user-role="player">JOGADOR</button></div>
+    <section id="master-access" hidden style="max-width:min(21rem,75vw);margin-bottom:1rem">
+      <p id="master-access-message" role="status"></p>
+      <label for="master-uid">Código deste navegador (UID)</label>
+      <input id="master-uid" readonly style="display:block;width:100%;box-sizing:border-box;user-select:all;font:14px monospace;padding:.6rem;margin:.5rem 0">
+      <button id="copy-master-uid" type="button">Copiar código</button>
+    </section>
     <p id="removed-notice" role="status" hidden>O Mestre encerrou sua sessão.</p>
     <form id="player-profile" hidden>
       <label for="player-name">Nome do jogador</label>
@@ -1951,7 +1957,7 @@
   <script src="firebase-hybrid-config.js?v=hybrid30b"></script>
   <script src="firebase-live.js?v=hybrid30b"></script>
   <script src="firebase-requests.js?v=hybrid30b"></script>
-  <script src="firebase-hybrid.js?v=hybrid30b"></script>
+  <script src="firebase-hybrid.js?v=mastercheck1"></script>
   <script src="firebase-project.js?v=hybrid30b"></script>
   <script src="project-controller.js"></script>
   <script src="command-bar.js"></script>
@@ -5043,8 +5049,15 @@
         const choices = dialog.querySelector(".user-role-actions");
         const form = document.getElementById("player-profile");
         const input = document.getElementById("player-name");
+        document.getElementById("copy-master-uid").onclick = async event => {
+          const button=event.currentTarget, field=document.getElementById("master-uid");
+          field.focus(); field.select();
+          try { await navigator.clipboard.writeText(field.value); button.textContent="Copiado"; }
+          catch { button.textContent="Selecione e copie o código"; }
+        };
         const playerButton = choices.querySelector('[data-user-role="player"]');
         function showProfile() {
+          document.getElementById("master-access").hidden=true;
           choices.hidden = true;
           form.hidden = false;
           input.value = browserPreferences.playerName || "";
@@ -5060,9 +5073,9 @@
           if (!movementStore?.liveTransport && role === "master" && previous.role === "player" && previous.playerId) {
             movementStore?.updatePlayer(previous.playerId, null, demonstrationId, presenceClock()).catch(showPresenceError);
           }
-          refreshPresence();
           setPlayersOpen(false);
           syncUserRoleControls(); dialog.close(); document.querySelector("main.workspace").inert = false;
+          refreshPresence();
         }
         dialog.addEventListener("cancel", event => event.preventDefault());
         dialog.addEventListener("keydown", event => event.stopPropagation());
@@ -7967,9 +7980,39 @@
       function showPresenceError(error) {
         movementMessage("Falha ao sincronizar jogadores: " + error.message);
       }
+      let awaitingMaster=false;
+      function checkMasterAccess(allowed,uid,error) {
+        if(sessionEnded)return;
+        const panel=document.getElementById("master-access");
+        if(browserPreferences.role!=="master"){panel.hidden=true;awaitingMaster=false;return;}
+        if(allowed){
+          if(awaitingMaster){
+            panel.hidden=true;awaitingMaster=false;
+            document.getElementById("user-role-dialog").close();
+            syncUserRoleControls();
+          }
+          movementStore.setLiveProfile("master");
+          return;
+        }
+        movementStore.setLiveProfile(null);
+        awaitingMaster=true;
+        setMasterMode(false);
+        openUserRoleDialog();
+        panel.hidden=false;
+        document.getElementById("master-access-message").textContent=error
+          ?"Não foi possível verificar a autorização. Confira a conexão e recarregue."
+          :"Para entrar como Mestre, envie este código ao administrador da mesa. A entrada será automática após a autorização.";
+        document.getElementById("master-uid").value=uid;
+      }
       async function refreshPresence() {
         if (!movementStore || sessionEnded) return;
         if (movementStore.liveTransport) {
+          if(browserPreferences.role==="master"){
+            movementStore.watchMasterPermission(checkMasterAccess);
+            return;
+          }
+          awaitingMaster=false;
+          document.getElementById("master-access").hidden=true;
           if (browserPreferences.role === "player") browserPreferences = BrowserPreferences.save({ ...browserPreferences, playerId: movementStore.actorId });
           movementStore.setLiveProfile(browserPreferences.role, browserPreferences.playerName);
           return;
