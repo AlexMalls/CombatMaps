@@ -8316,7 +8316,7 @@
       lightMarkers.className="lighting-markers";lightMarkers.hidden=true;lightMarkers.setAttribute("aria-label","Posições das fontes de luz");workspaceLayers.append(lightMarkers);
       const lightEditor=document.createElement("section");
       lightEditor.className="ui-panel token-status lighting-editor";lightEditor.hidden=true;lightEditor.inert=true;lightEditor.setAttribute("aria-labelledby","light-name");
-      lightEditor.innerHTML=`<header><h2 id="light-name">Radial</h2><button id="light-close" class="ui-button--icon" type="button" aria-label="Fechar iluminação">×</button></header>
+      lightEditor.innerHTML=`<header><h2 id="light-name">Radial</h2><button id="light-close" class="ui-button--icon" type="button" aria-label="Fechar iluminação"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
         <label class="light-color-row" for="light-color">Cor <input id="light-color" type="color" value="#ffcf89"></label>
         <fieldset><label for="light-intensity">Intensidade (%)</label><section class="grid-settings__slider-row"><input id="light-intensity" type="range" min="0" max="100" step="1" value="70"><input id="light-intensity-number" class="ui-value" type="number" min="0" max="100" step="1" value="70" aria-label="Intensidade em porcentagem"></section></fieldset>
         <fieldset><label for="light-radius">Alcance (quadrados)</label><section class="grid-settings__slider-row"><input id="light-radius" type="range" min="1" max="100" step="1" value="6"><input id="light-radius-number" class="ui-value" type="number" min="1" max="100" step="1" value="6" aria-label="Raio em quadrados"></section></fieldset>
