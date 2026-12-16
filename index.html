@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=compact1">
+  <link rel="stylesheet" href="lighting.css?v=carddrag1">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1962,7 +1962,7 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="lighting.js?v=focal7"></script>
+  <script src="lighting.js?v=carddrag1"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js"></script>
   <script type="text/javascript">
@@ -8326,7 +8326,7 @@
         <button id="light-remove" class="ui-button light-remove" type="button">Excluir iluminação</button>`;
       tokenStatusLayer.append(lightEditor);
       lightingController=CombatLighting.create({
-        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),editor:lightEditor,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
+        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
         canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
         getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,
         toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
