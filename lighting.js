@@ -1,17 +1,24 @@
-// Radial illumination, stage one: additive light only, no ambient darkness or cast shadows.
+// Radial and focal illumination: additive light only, no ambient darkness or cast shadows.
 (function(root){
 'use strict';
-const MAX_LIGHTS=128,MAX_RADIUS=100;
+const MAX_LIGHTS=128,MAX_RADIUS=100,MIN_APERTURE=1,MAX_APERTURE=180;
+const radians=degrees=>degrees*Math.PI/180;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 function validate(l){
- if(!l||typeof l.id!=='string'||!l.id||l.id.length>160||/[\\/]/.test(l.id)||['__proto__','constructor','prototype'].includes(l.id)||l.type!=='radial'||typeof l.name!=='string'||!l.name.trim()||l.name.length>64||!Number.isFinite(l.x)||!Number.isFinite(l.y)||Math.abs(l.x)>1e9||Math.abs(l.y)>1e9||!/^#[0-9a-f]{6}$/i.test(l.color)||!Number.isInteger(l.intensity)||l.intensity<0||l.intensity>100||!Number.isInteger(l.radius)||l.radius<1||l.radius>MAX_RADIUS||typeof l.enabled!=='boolean'||typeof l.illuminateScene!=='boolean')throw Error('Iluminação radial inválida.');
- return {id:l.id,type:'radial',name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,radius:l.radius,enabled:l.enabled,illuminateScene:l.illuminateScene};
+ if(!l||typeof l.id!=='string'||!l.id||l.id.length>160||/[\\/]/.test(l.id)||['__proto__','constructor','prototype'].includes(l.id)||!['radial','focal'].includes(l.type)||typeof l.name!=='string'||!l.name.trim()||l.name.length>64||!Number.isFinite(l.x)||!Number.isFinite(l.y)||Math.abs(l.x)>1e9||Math.abs(l.y)>1e9||!/^#[0-9a-f]{6}$/i.test(l.color)||!Number.isInteger(l.intensity)||l.intensity<0||l.intensity>100||!Number.isInteger(l.radius)||l.radius<1||l.radius>MAX_RADIUS||typeof l.enabled!=='boolean'||typeof l.illuminateScene!=='boolean')throw Error('Iluminação inválida.');
+ if(l.type==='focal'&&(!Number.isInteger(l.aperture)||l.aperture<MIN_APERTURE||l.aperture>MAX_APERTURE||!Number.isInteger(l.direction)||l.direction<0||l.direction>=360))throw Error('Abertura ou direção focal inválida.');
+ return {id:l.id,type:'radial',name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,radius:l.radius,enabled:l.enabled,illuminateScene:l.illuminateScene,...(l.type==='focal'?{aperture:l.aperture,direction:l.direction}:{})};
 }
 function validateList(list){if(!Array.isArray(list)||list.length>MAX_LIGHTS)throw Error('Limite de fontes de luz por cena excedido.');const seen=new Set();return list.map(l=>{const clean=validate(l);if(seen.has(clean.id))throw Error('ID de iluminação duplicado.');seen.add(clean.id);return clean;});}
-function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>({...l,reach:l.radius*cell,power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16)}));}
+function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>({...l,reach:l.radius*cell,power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(l.type==='focal'?{axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(l.aperture/2))}:{})}));}
+// Precomputed dot product avoids trigonometry for every token and light.
+function insideBeam(l,dx,dy,distance){return l.type!=='focal'||distance===0||dx*l.axisX+dy*l.axisY>=distance*l.halfCos-1e-9;}
+// CSS conic coordinates start at the top, whereas map coordinates start at the right.
+function focalMask(l){return 'conic-gradient(from '+(l.direction+90-l.aperture/2)+'deg at 50% 50%, #000 0deg '+l.aperture+'deg, transparent '+l.aperture+'deg 360deg)';}
+function focalClip(l){const steps=Math.max(1,Math.ceil(l.aperture/5)),points=['50% 50%'];for(let i=0;i<=steps;i++){const a=radians(l.direction-l.aperture/2+l.aperture*i/steps);points.push((50+50*Math.cos(a)).toFixed(5)+'% '+(50+50*Math.sin(a)).toFixed(5)+'%');}return 'polygon('+points.join(',')+')';}
 function sample(lights,x,y){
  let total=0,r=0,g=0,b=0;
- for(const l of lights){const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)continue;const distance=Math.hypot(dx,dy);if(distance>=l.reach)continue;const t=1-distance/l.reach,w=l.power*t*t*(3-2*t);total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;}
+ for(const l of lights){const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)continue;const distance=Math.hypot(dx,dy);if(distance>=l.reach||!insideBeam(l,dx,dy,distance))continue;const t=1-distance/l.reach,w=l.power*t*t*(3-2*t);total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;}
  if(total<.002)return null;
  return {color:'rgb('+Math.round(r/total)+','+Math.round(g/total)+','+Math.round(b/total)+')',opacity:Math.min(.72,total*.52),brightness:1+Math.min(1,total)*.55};
 }
@@ -32,12 +39,12 @@ function createDockSwitch({isOpen,apply,allowed,now=()=>performance.now(),delay=
  return {request,reset,requested:kind=>wanted===kind||isOpen(kind)};
 }
 function create(o){
- const {dock,tool,list,palette,editor,markers,background,workspace,viewport}=o;
- const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),title=by('light-name');
+ const {dock,tool,list,palette,focalPalette,editor,markers,background,workspace,viewport}=o;
+ const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number');
  let applyingDock=false,selected=null,sceneId=null,drag=null,paletteDrag=null,suppressClick=false,frame=0,motionFrame=false,lightingKey='',markerKey='',listKey='',activeLights=[],lit=new Set(),lastMotion=0,loading=false;
  const canEdit=()=>!loading&&o.canEdit(),getScene=()=>o.getScene(),lights=()=>getScene()?.lights||[];
  const current=()=>lights().find(l=>l.id===selected);
- const markerNodes=new Map(),tokenCache=new WeakMap();
+ const markerNodes=new Map(),tokenCache=new WeakMap(),focalNodes=new Map();
  function closeEditor(){selected=null;editor.hidden=true;editor.inert=true;}
  function showDock(open){
   dock.dataset.open=String(open);dock.inert=!open;tool.setAttribute('aria-expanded',String(open));tool.setAttribute('aria-pressed',String(open));
@@ -50,6 +57,8 @@ function create(o){
  function refreshEditor(){
   const l=current();if(!l||!canEdit()){closeEditor();return;}
   title.textContent=l.name;color.value=l.color;intensity.value=intensityNumber.value=String(l.intensity);radius.value=radiusNumber.value=String(l.radius);enabled.checked=l.enabled;illuminateScene.checked=l.illuminateScene;
+  const focal=l.type==='focal';focalControls.hidden=!focal;focalControls.inert=!focal;
+  if(focal){aperture.value=apertureNumber.value=String(l.aperture);direction.value=directionNumber.value=String(l.direction);}
  }
  function positionEditor(){
   const l=current();if(!l||editor.hidden)return;
@@ -61,12 +70,12 @@ function create(o){
  }
  function openEditor(id){if(!canEdit()||!lights().some(l=>l.id===id))return;selected=id;editor.hidden=false;editor.inert=false;refreshEditor();positionEditor();markerKey='';listKey='';schedule();}
  function mutate(patch){if(!canEdit())return;const l=current();if(!l)return;Object.assign(l,patch);schedule();}
- function add(point){
+ function add(type,point){
   if(!canEdit()||o.isMoving())return;let scene=getScene();if((scene?.lights||[]).length>=MAX_LIGHTS)return;
   if(!scene){o.ensureScene();scene=getScene();}if(!scene)return;
-  scene.lights??=[];let n=1;const names=new Set(scene.lights.map(l=>l.name));while(names.has('Radial '+n))n++;
+  scene.lights??=[];let n=1;const prefix=type==='focal'?'Focal':'Radial',names=new Set(scene.lights.map(l=>l.name));while(names.has(prefix+' '+n))n++;
   const world=o.world(),p=point||{x:world.width/2,y:world.height/2};
-  const l=validate({id:'light~'+crypto.randomUUID(),type:'radial',name:'Radial '+n,x:Math.round(clamp(p.x,0,world.width)*10)/10,y:Math.round(clamp(p.y,0,world.height)*10)/10,color:'#ffcf89',intensity:70,radius:6,enabled:true,illuminateScene:false});
+  const l=validate({id:'light~'+crypto.randomUUID(),type,name:prefix+' '+n,x:Math.round(clamp(p.x,0,world.width)*10)/10,y:Math.round(clamp(p.y,0,world.height)*10)/10,color:'#ffcf89',intensity:70,radius:6,enabled:true,illuminateScene:false,...(type==='focal'?{aperture:60,direction:0}:{})});
   scene.lights.push(l);openEditor(l.id);schedule();
  }
  function move(id,p){if(!canEdit()||o.isMoving())return;const l=lights().find(l=>l.id===id);if(!l)return;const world=o.world();l.x=Math.round(clamp(p.x,0,world.width)*10)/10;l.y=Math.round(clamp(p.y,0,world.height)*10)/10;schedule();}
@@ -81,7 +90,7 @@ function create(o){
   const visible=canEdit()&&dock.dataset.open==='true',scale=o.scale();
   markers.hidden=!visible;
   if(!visible){for(const node of markerNodes.values())node.remove();markerNodes.clear();markerKey='';return;}
-  const key=JSON.stringify([scale,selected,items.map(l=>[l.id,l.x,l.y,l.color,l.enabled])]);if(key===markerKey)return;markerKey=key;
+  const key=JSON.stringify([scale,selected,items.map(l=>[l.id,l.x,l.y,l.color,l.enabled,l.type,l.direction])]);if(key===markerKey)return;markerKey=key;
   const wanted=new Set(items.map(l=>l.id));for(const [id,node] of markerNodes)if(!wanted.has(id)){node.remove();markerNodes.delete(id);}
   for(const l of items){let b=markerNodes.get(l.id);
    if(!b){b=document.createElement('button');b.type='button';b.className='light-marker';b.dataset.lightId=l.id;b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 18h6m-5 3h4M8 15c0-2-4-3-4-7a8 8 0 0 1 16 0c0 4-4 5-4 7v1H8z"/></svg>';markers.append(b);markerNodes.set(l.id,b);
@@ -91,6 +100,8 @@ function create(o){
     b.addEventListener('click',e=>{e.stopPropagation();openEditor(b.dataset.lightId);});
     b.addEventListener('keydown',e=>{if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)||!canEdit())return;e.preventDefault();e.stopPropagation();const item=lights().find(v=>v.id===b.dataset.lightId);if(!item)return;const step=o.cell();move(item.id,{x:item.x+(e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0),y:item.y+(e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0)});});
    }
+   if(b.dataset.lightType!==l.type){b.dataset.lightType=l.type;b.innerHTML=l.type==='focal'?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12 19 4a17 17 0 0 1 0 16Z"/><path d="M5 12h12"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 18h6m-5 3h4M8 15c0-2-4-3-4-7a8 8 0 0 1 16 0c0 4-4 5-4 7v1H8z"/></svg>';}
+   b.style.setProperty('--light-direction',(l.direction??0)+'deg');
    b.setAttribute('aria-label',l.name+' — mover iluminação');b.setAttribute('aria-pressed',String(selected===l.id));b.dataset.enabled=String(l.enabled);b.style.left=l.x+'px';b.style.top=l.y+'px';b.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));b.style.setProperty('--light-color',l.color);
   }
  }
@@ -109,8 +120,14 @@ function create(o){
   if(selected&&!current())closeEditor();
   const key=JSON.stringify([cell,items]);
   if(key!==lightingKey){lightingKey=key;activeLights=prepare(items,cell);
-   const layers=activeLights.filter(l=>l.illuminateScene).map(l=>'radial-gradient(circle '+l.reach+'px at '+l.x+'px '+l.y+'px, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.60)+') 0%, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.30)+') 50%, transparent 100%)');
-   background.style.backgroundImage=layers.join(',')||'none';background.hidden=!layers.length;
+   const sceneLights=activeLights.filter(l=>l.illuminateScene),layers=sceneLights.filter(l=>l.type==='radial').map(l=>'radial-gradient(circle '+l.reach+'px at '+l.x+'px '+l.y+'px, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.60)+') 0%, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.30)+') 50%, transparent 100%)');
+   background.style.backgroundImage=layers.join(',')||'none';background.hidden=!sceneLights.length;
+   const focals=sceneLights.filter(l=>l.type==='focal'),wanted=new Set(focals.map(l=>l.id));
+   for(const [id,node] of focalNodes)if(!wanted.has(id)){node.remove();focalNodes.delete(id);}
+   for(const l of focals){let node=focalNodes.get(l.id);if(!node){node=document.createElement('span');node.className='scene-focal-light';background.append(node);focalNodes.set(l.id,node);}
+    const mask=focalMask(l),size=l.reach*2+'px',gradient='radial-gradient(circle '+l.reach+'px at center, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.60)+') 0%, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.30)+') 50%, transparent 100%)';
+    Object.assign(node.style,{left:l.x-l.reach+'px',top:l.y-l.reach+'px',width:size,height:size,backgroundImage:gradient,clipPath:focalClip(l),maskImage:mask,webkitMaskImage:mask});
+   }
   }
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
   renderMarkers(items);if(!editor.hidden)positionEditor();
@@ -130,15 +147,17 @@ function create(o){
  function scheduleMotion(){if(!frame){motionFrame=true;frame=requestAnimationFrame(time=>{frame=0;motionFrame=false;if(time-lastMotion<30){scheduleMotion();return;}lastMotion=time;render(time);});}}
  function refresh(){const l=current();if(l&&!editor.hidden&&!editor.contains(document.activeElement))refreshEditor();schedule();}
  tool.addEventListener('click',()=>{if(canEdit())dockSwitch.request('lights',!dockSwitch.requested('lights'));});
- palette.addEventListener('pointerdown',e=>{if(!canEdit()||e.button!==0)return;suppressClick=false;paletteDrag={pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false};palette.setPointerCapture?.(e.pointerId);});
- palette.addEventListener('pointermove',e=>{if(paletteDrag?.pointer===e.pointerId&&Math.hypot(e.clientX-paletteDrag.x,e.clientY-paletteDrag.y)>8)paletteDrag.moved=true;});
- palette.addEventListener('pointerup',e=>{const d=paletteDrag;paletteDrag=null;if(d?.pointer!==e.pointerId||!d.moved)return;suppressClick=true;const p=o.toWorld(e.clientX,e.clientY);const world=o.world();if(p.insideViewport&&p.x>=0&&p.y>=0&&p.x<=world.width&&p.y<=world.height)add(p);setTimeout(()=>{suppressClick=false;},350);});
- palette.addEventListener('pointercancel',()=>{paletteDrag=null;});
- palette.addEventListener('click',()=>{if(suppressClick){suppressClick=false;return;}add();});
+ for(const [button,type] of [[palette,'radial'],[focalPalette,'focal']]){
+  button.addEventListener('pointerdown',e=>{if(!canEdit()||e.button!==0)return;suppressClick=false;paletteDrag={pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false,type};button.setPointerCapture?.(e.pointerId);});
+  button.addEventListener('pointermove',e=>{if(paletteDrag?.pointer===e.pointerId&&Math.hypot(e.clientX-paletteDrag.x,e.clientY-paletteDrag.y)>8)paletteDrag.moved=true;});
+  button.addEventListener('pointerup',e=>{const d=paletteDrag;paletteDrag=null;if(d?.pointer!==e.pointerId||!d.moved)return;suppressClick=true;const p=o.toWorld(e.clientX,e.clientY),world=o.world();if(p.insideViewport&&p.x>=0&&p.y>=0&&p.x<=world.width&&p.y<=world.height)add(d.type,p);setTimeout(()=>{suppressClick=false;},350);});
+  button.addEventListener('pointercancel',()=>{paletteDrag=null;});
+  button.addEventListener('click',()=>{if(suppressClick){suppressClick=false;return;}add(type);});
+ }
  color.addEventListener('input',()=>mutate({color:color.value}));
- for(const [range,number,key,min,max] of [[intensity,intensityNumber,'intensity',0,100],[radius,radiusNumber,'radius',1,MAX_RADIUS]]){
-  range.addEventListener('input',()=>{number.value=range.value;mutate({[key]:Number(range.value)});});
-  number.addEventListener('change',()=>{const n=clamp(Math.round(Number(number.value)||min),min,max);range.value=number.value=String(n);mutate({[key]:n});});
+ for(const [range,number,key,min,max] of [[intensity,intensityNumber,'intensity',0,100],[radius,radiusNumber,'radius',1,MAX_RADIUS],[aperture,apertureNumber,'aperture',MIN_APERTURE,MAX_APERTURE],[direction,directionNumber,'direction',0,359]]){
+  range.addEventListener('input',()=>{if((key==='aperture'||key==='direction')&&current()?.type!=='focal')return;number.value=range.value;mutate({[key]:Number(range.value)});});
+  number.addEventListener('change',()=>{if((key==='aperture'||key==='direction')&&current()?.type!=='focal')return;const n=clamp(Math.round(Number(number.value)||min),min,max);range.value=number.value=String(n);mutate({[key]:n});});
  }
  enabled.addEventListener('change',()=>mutate({enabled:enabled.checked}));illuminateScene.addEventListener('change',()=>mutate({illuminateScene:illuminateScene.checked}));
  by('light-close').addEventListener('click',()=>{closeEditor();markerKey=listKey='';schedule();});
@@ -147,5 +166,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={validate,validateList,prepare,sample,createDockSwitch,create,MAX_LIGHTS,MAX_RADIUS};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,focalMask,focalClip,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);
