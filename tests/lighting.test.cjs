@@ -35,3 +35,57 @@ test('1000 tokens and 16 lights produce bounded illumination values',()=>{
  let count=0;for(let i=0;i<1000;i++){const v=Lighting.sample(lights,i%50*48,Math.floor(i/50)*48);if(v){count++;assert.ok(v.opacity>=0&&v.opacity<=.72&&v.brightness>=1&&v.brightness<=1.55);}}
  assert.ok(count>0&&count<1000);
 });
+
+const focal=(patch={})=>light({id:'focal-1',type:'focal',name:'Focal 1',aperture:60,direction:0,...patch});
+test('focal cone illuminates only in front, within the configured angle and radius',()=>{
+ const beam=Lighting.prepare([focal()],48);
+ assert.ok(Lighting.sample(beam,200,100));
+ assert.equal(Lighting.sample(beam,0,100),null);
+ assert.equal(Lighting.sample(beam,200,200),null);
+ assert.equal(Lighting.sample(beam,388,100),null);
+ assert.ok(Lighting.sample(beam,100,100));
+ const point=(degrees,distance)=>[100+Math.cos(degrees*Math.PI/180)*distance,100+Math.sin(degrees*Math.PI/180)*distance];
+ assert.ok(Lighting.sample(beam,...point(29,100)));
+ assert.equal(Lighting.sample(beam,...point(31,100)),null);
+ const narrow=Lighting.prepare([focal({aperture:1})],48),wide=Lighting.prepare([focal({aperture:180})],48);
+ assert.ok(Lighting.sample(narrow,...point(.49,100)));
+ assert.equal(Lighting.sample(narrow,...point(.51,100)),null);
+ assert.ok(Lighting.sample(wide,...point(89,100)));
+ assert.equal(Lighting.sample(wide,...point(91,100)),null);
+ assert.ok(Lighting.sample(wide,...point(-90,100)));
+});
+test('direction wraps around north and 360 degrees; intensity and distance stay independent',()=>{
+ const beam=Lighting.prepare([focal({direction:359,aperture:20})],48);
+ assert.ok(Lighting.sample(beam,200,100));
+ assert.equal(Lighting.sample(beam,100,200),null);
+ const down=Lighting.prepare([focal({direction:90})],48);
+ assert.ok(Lighting.sample(down,100,200));assert.equal(Lighting.sample(down,200,100),null);
+ const weak=Lighting.prepare([focal({intensity:10})],48),far=Lighting.prepare([focal({radius:12})],48);
+ assert.ok(Lighting.sample(weak,100,100).brightness<Lighting.sample(beam,100,100).brightness);
+ assert.deepEqual(Lighting.sample(far,100,100),Lighting.sample(beam,100,100));
+ assert.ok(Lighting.sample(far,500,100));assert.equal(Lighting.sample(beam,500,100),null);
+ assert.equal(Lighting.sample(Lighting.prepare([focal({enabled:false})],48),200,100),null);
+});
+test('mixed radial and focal sources persist without altering legacy radial schema',()=>{
+ const scene={id:'s',name:'Cena',canvas:{width:1920,height:1080},grid:{size:48},backgroundUrl:'',tokens:[],lights:[light(),focal({direction:273,aperture:180,illuminateScene:true})]};
+ const project={version:1,types:[],statuses:[],scenes:[scene],maps:[],activeSceneId:'s',settings:{}};
+ const validated=Store.validateProject(project);
+ assert.deepEqual(validated,project);assert.deepEqual(Store.joinProject(Store.partitionProject(validated)),project);
+ const updated=structuredClone(project);updated.scenes[0].lights[1].aperture=1;
+ assert.equal(Realtime.merge(project,project,updated).scenes[0].lights[1].aperture,1);
+ for(const patch of [{aperture:0},{aperture:181},{aperture:1.5},{direction:-1},{direction:360},{direction:1.2},{type:'unknown'}])assert.throws(()=>Lighting.validate(focal(patch)));
+ assert.throws(()=>Lighting.validate(focal({aperture:undefined})));
+ assert.equal(Lighting.validate(light({aperture:99})).aperture,undefined);
+});
+test('optional scenario beam uses the same direction and aperture for its circular mask',()=>{
+ assert.match(Lighting.focalMask(focal({direction:0,aperture:180})),/from 0deg.*180deg, transparent 180deg 360deg/);
+ assert.match(Lighting.focalMask(focal({direction:90,aperture:60})),/from 150deg.*60deg, transparent 60deg 360deg/);
+ assert.match(Lighting.focalClip(focal({direction:0,aperture:180})),/^polygon\(50% 50%,50\.00000% 0\.00000%/);
+ assert.match(Lighting.focalClip(focal({direction:0,aperture:180})),/50\.00000% 100\.00000%\)$/);
+});
+test('1000 tokens can be sampled across a mixed scene with 16 light sources',()=>{
+ const items=Array.from({length:16},(_,i)=>i%2?focal({id:'l'+i,x:i*120,y:100,direction:i*20,aperture:10+i*10}):light({id:'l'+i,x:i*120,y:100}));
+ const lights=Lighting.prepare(items,48);let count=0;
+ for(let i=0;i<1000;i++){const v=Lighting.sample(lights,i%50*48,Math.floor(i/50)*48);if(v){count++;assert.ok(v.opacity<=.72&&v.brightness<=1.55);}}
+ assert.ok(count>0&&count<1000);
+});
