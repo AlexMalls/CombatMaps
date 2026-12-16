@@ -1978,7 +1978,7 @@
   <script src="movement-requests.js"></script>
   <script src="firebase-project.js?v=presence2"></script>
   <script src="project-controller.js"></script>
-  <script src="command-bar.js?v=map-links-1"></script>
+  <script src="command-bar.js?v=map-links-2"></script>
   <script src="grid-area-tools.js"></script>
   <script src="world-geometry.js"></script>
   <script src="token-image-tools.js"></script>
@@ -7588,8 +7588,8 @@
         clearMovementSelection: () => { if (hasSelectedToken() && !state.isMoving) clearTokenSelection(); },
         applyBatch: applyCommandBatch,
         getMapRect: () => cameraViewport.getBoundingClientRect(),
-        getOutline: anchor => { const bounds = getTokenStatusOutline(anchor); const rect = document.getElementById("command-links").getBoundingClientRect(); bounds.x -= rect.left; bounds.y -= rect.top; return bounds; },
-        getLink: (anchor, target) => { const link = getTokenStatusLink(anchor, target); const rect = document.getElementById("command-links").getBoundingClientRect(); link.x1 -= rect.left; link.y1 -= rect.top; link.x2 -= rect.left; link.y2 -= rect.top; return link; }
+        getOutline: (anchor, rect) => { const bounds = getTokenStatusOutline(anchor); bounds.x -= rect.left; bounds.y -= rect.top; return bounds; },
+        getLink: (anchor, target, rect) => { const link = getTokenStatusLink(anchor, target); link.x1 -= rect.left; link.y1 -= rect.top; link.x2 -= rect.left; link.y2 -= rect.top; return link; }
       });
       document.querySelectorAll('[name="command-position"]').forEach(input => input.addEventListener("change", () => {
         if (input.checked) commandBar.setOrientation(input.value);
