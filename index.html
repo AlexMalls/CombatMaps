@@ -1945,7 +1945,7 @@
   <script src="browser-preferences.js"></script>
   <script src="project-store.js"></script>
   <script src="realtime-project.js"></script>
-  <script>
+  <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
 (function(root){
  'use strict';
@@ -3293,6 +3293,49 @@
         syncSceneDockAvailability();
       }
 
+      // Keep the previous map visible while the incoming images decode. The live
+      // scene switches synchronously, so saving and receiving never wait on a fade.
+      let sceneFade = null;
+      function switchWithFade(change) {
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches || !cameraStage.animate) {
+          sceneFade?.dispose();
+          return change();
+        }
+        const previous = activeSceneId;
+        const overlay = document.createElement("div");
+        overlay.inert = true;
+        overlay.setAttribute("aria-hidden", "true");
+        overlay.className = "scene-fade";
+        Object.assign(overlay.style, { position:"absolute", inset:"0", zIndex:"1", background:"#020707", pointerEvents:"none" });
+        const snapshot = cameraStage.cloneNode(true);
+        snapshot.removeAttribute("id");
+        snapshot.querySelectorAll("[id]").forEach(node => node.removeAttribute("id"));
+        overlay.append(snapshot);
+        const result = change();
+        if (previous === activeSceneId) return result;
+        sceneFade?.dispose();
+        cameraViewport.append(overlay);
+        let timer, animation;
+        const fade = sceneFade = { dispose() {
+          clearTimeout(timer);
+          animation?.cancel();
+          overlay.remove();
+          if (sceneFade === fade) sceneFade = null;
+        }};
+        function reveal() {
+          if (sceneFade !== fade || animation) return;
+          clearTimeout(timer);
+          animation = overlay.animate([{ opacity:1 }, { opacity:0 }], {
+            duration: 480, easing:"ease-in-out", fill:"forwards"
+          });
+          animation.onfinish = fade.dispose;
+        }
+        timer = setTimeout(reveal, 2000);
+        const images = [...cameraStage.querySelectorAll("img[src]")];
+        Promise.allSettled(images.map(image => image.decode?.())).then(reveal);
+        return result;
+      }
+
       function renderSceneDock() {
         sceneDockList.replaceChildren();
         scenes.forEach(scene => {
@@ -3303,7 +3346,9 @@
           button.setAttribute("aria-pressed", String(scene.id === activeSceneId));
           const label = document.createElement("span"); label.textContent = scene.name;
           button.append(createSceneThumbnail(scene, "dock"), label);
-          button.addEventListener("click", () => loadScene(scene.id));
+          button.addEventListener("click", () => {
+            if (scene.id !== activeSceneId) switchWithFade(() => loadScene(scene.id));
+          });
           sceneDockList.append(button);
         });
         syncSceneDockAvailability();
@@ -7599,7 +7644,9 @@
         const oldScene = scenes.find(scene => scene.id === activeSceneId), newScene = incoming.scenes.find(scene => scene.id === incoming.activeSceneId);
         if (incoming.activeSceneId !== activeSceneId || !same(oldScene?.canvas, newScene?.canvas)) {
           if (incoming.activeSceneId !== activeSceneId) { delete local.cameraZoom; delete local.cameraWorldCenter; }
-          restoreProject({ ...incoming, settings: { ...incoming.settings, ...local } });
+          const restore = () => restoreProject({ ...incoming, settings: { ...incoming.settings, ...local } });
+          if (incoming.activeSceneId !== activeSceneId) switchWithFade(restore);
+          else restore();
           return;
         }
         const catalogsChanged = !same(before.types, incoming.types) || !same(before.statuses, incoming.statuses) || !same(before.maps, incoming.maps);
