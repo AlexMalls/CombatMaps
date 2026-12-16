@@ -12,8 +12,18 @@ function wrap(legacy,{sdk,db,uid},tabId){
   const unwatch=adapter.watch(next=>{liveState=next;rosterChanged();for(const listener of demoListeners)listener(next.demonstrations);});
   const requestTransport=root.FirebaseRequests.create({sdk,db,uid,tabId,finalize:(items,accept)=>legacy.finalizeHybridRequests(items,accept),onError:report});
   const stopQueue=requestTransport.watch(next=>{queue=next;rosterChanged();});
+  let authorized=false,stopPermission=null;
   return {...legacy,liveTransport:true,actorId:adapter.actorId,
-    setLiveProfile(role,name){adapter.setProfile(role==='master'||(role==='player'&&name)?{role,name}:null);},
+    watchMasterPermission(callback){
+      stopPermission?.();
+      stopPermission=sdk.onValue(sdk.ref(db,'combatmaps/v2/masters/'+uid),snap=>{
+        authorized=snap.val()===true;
+        callback(authorized,uid);
+      },error=>{authorized=false;callback(false,uid,error);});
+    },
+    setLiveProfile(role,name){
+      if(role==='master'&&!authorized){adapter.setProfile(null);return;}
+      adapter.setProfile(role==='master'||(role==='player'&&name)?{role,name}:null);},
     async updatePlayer(actorId,name){if(adapter.kicked)return false;adapter.setProfile(name?{role:'player',name}:null);return true;},
     watchMovementRequests(onChange,onError=()=>{}){
       rosterListeners.add(onChange);
@@ -30,14 +40,17 @@ function wrap(legacy,{sdk,db,uid},tabId){
       if(requests.some(r=>r.actorId!==adapter.actorId))throw Error('Identidade de sessão inválida.');
       return requestTransport.submit(requests);
     },
-    async decideMovementRequests(ids,accept){return requestTransport.decide(ids,accept);},
+    async decideMovementRequests(ids,accept){
+      if(!authorized)throw Error('Mestre não autorizado neste navegador.');
+      return requestTransport.decide(ids,accept);},
     async removePlayer(actorId,targetTab){
+      if(!authorized)throw Error("Mestre não autorizado neste navegador.");
       const player=liveState.players[actorId];
       if(!player||player.tabId!==targetTab)return;
       await adapter.kick(player.owner,targetTab);
       await requestTransport.rejectSession(player.owner,targetTab);
     },
-    stopLive(){stopQueue();requestTransport.stop();unwatch();adapter.stop();rosterListeners.clear();demoListeners.clear();errors.clear();queueErrors.clear();}
+    stopLive(){stopPermission?.();stopQueue();requestTransport.stop();unwatch();adapter.stop();rosterListeners.clear();demoListeners.clear();errors.clear();queueErrors.clear();}
   };
 }
 root.FirebaseHybrid={wrap};
