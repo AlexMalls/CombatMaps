@@ -1978,7 +1978,7 @@
   <script src="movement-requests.js"></script>
   <script src="firebase-project.js?v=presence2"></script>
   <script src="project-controller.js"></script>
-  <script src="command-bar.js"></script>
+  <script src="command-bar.js?v=map-links-1"></script>
   <script src="grid-area-tools.js"></script>
   <script src="world-geometry.js"></script>
   <script src="token-image-tools.js"></script>
@@ -2242,6 +2242,28 @@
         token.dataset.deathPhase = "";
         token.removeAttribute("aria-hidden");
         token.tabIndex = 0;
+      }
+
+      function playTokenDeletion(token) {
+        if (!token.isConnected || token.dataset.dead === "true" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        // Keep only a visual copy, so the removed unit cannot be selected or saved.
+        const puff = document.createElement("span");
+        puff.className = "token-death-puff";
+        puff.setAttribute("aria-hidden", "true");
+        Object.assign(puff.style, {
+          left: (token.offsetLeft + token.offsetWidth / 2) + "px",
+          top: (token.offsetTop + token.offsetHeight / 2) + "px",
+          width: token.offsetWidth + "px", height: token.offsetHeight + "px", zIndex: "2"
+        });
+        const image = token.querySelector(".token__image")?.cloneNode(false);
+        if (image) {
+          image.removeAttribute("id");
+          image.dataset.deathPhase = "puff";
+          Object.assign(image.style, { width:"100%", height:"100%", transform:"translate(-50%, -50%)" });
+          puff.append(image);
+        }
+        workspaceLayers.append(puff);
+        window.setTimeout(() => puff.remove(), 620);
       }
 
       function beginTokenDeath(token) {
@@ -5240,6 +5262,7 @@
       }
 
       function reconcileSelectionArtifacts(previousOrder, nextOrder) {
+        if ((previousOrder.length || nextOrder.length) && typeof commandBar !== "undefined") commandBar?.followMap?.(nextOrder);
         const markerByToken = new Map();
         previousOrder.forEach((token, index) => {
           const marker = getGridPointForSelectionIndex(index);
@@ -7375,6 +7398,7 @@
         clearAllGridPoints();
         for (const token of selected) {
           closeTokenStatus(token);
+          playTokenDeletion(token);
           cancelTokenDeath(token);
           tokenData.delete(tokenIds.get(token));
           tokenIds.delete(token);
@@ -7554,6 +7578,7 @@
       updateAllTokens();
       renderSceneDock();
       commandBar = CommandBar.create({
+        getMapSelection: getSelectedTokensInNumberOrder,
         canEdit: () => isMasterMode(),
         getTokens: () => tokens,
         getInfo: getTokenInfo,
@@ -7713,7 +7738,10 @@
         }
         const nextScenes = incoming.scenes.map(scene => updateScene(scene, scenes.find(current => current.id === scene.id)));
         const nextMaps = incoming.maps.map(scene => updateScene(scene, maps.find(current => current.id === scene.id)));
-        for (const [id, token] of units) if (!wanted.has(id)) { cancelTokenDeath(token); closeTokenStatus(token); token.remove(); tokenData.delete(id); tokenIds.delete(token); }
+        for (const [id, token] of units) if (!wanted.has(id)) {
+          if (token.parentElement === workspaceLayers) playTokenDeletion(token);
+          cancelTokenDeath(token); closeTokenStatus(token); token.remove(); tokenData.delete(id); tokenIds.delete(token);
+        }
         scenes.splice(0, scenes.length, ...nextScenes); maps.splice(0, maps.length, ...nextMaps);
         const active = scenes.find(scene => scene.id === activeSceneId);
         const nextTokens = active?.workspaceTokens || [];
