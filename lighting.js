@@ -34,7 +34,7 @@ function createDockSwitch({isOpen,apply,allowed,now=()=>performance.now(),delay=
 function create(o){
  const {dock,tool,list,palette,editor,markers,background,workspace,viewport}=o;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),title=by('light-name');
- let applyingDock=false,selected=null,sceneId=null,drag=null,paletteDrag=null,suppressClick=false,frame=0,lightingKey='',markerKey='',listKey='',activeLights=[],lit=new Set(),lastMotion=0,loading=false;
+ let applyingDock=false,selected=null,sceneId=null,drag=null,paletteDrag=null,suppressClick=false,frame=0,motionFrame=false,lightingKey='',markerKey='',listKey='',activeLights=[],lit=new Set(),lastMotion=0,loading=false;
  const canEdit=()=>!loading&&o.canEdit(),getScene=()=>o.getScene(),lights=()=>getScene()?.lights||[];
  const current=()=>lights().find(l=>l.id===selected);
  const markerNodes=new Map(),tokenCache=new WeakMap();
@@ -94,7 +94,7 @@ function create(o){
    b.setAttribute('aria-label',l.name+' — mover iluminação');b.setAttribute('aria-pressed',String(selected===l.id));b.dataset.enabled=String(l.enabled);b.style.left=l.x+'px';b.style.top=l.y+'px';b.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));b.style.setProperty('--light-color',l.color);
   }
  }
- function clearToken(token){const old=tokenCache.get(token);if(!old)return;old.overlay.hidden=true;token.removeAttribute('data-lit');token.style.removeProperty('--token-light-brightness');old.key='';lit.delete(token);}
+ function clearToken(token){const old=tokenCache.get(token);if(!old||!old.key)return;old.overlay.hidden=true;token.removeAttribute('data-lit');token.style.removeProperty('--token-light-brightness');old.key='';lit.delete(token);}
  function applyToken(token,light){
   if(!light){clearToken(token);return;}
   let old=tokenCache.get(token);
@@ -105,7 +105,7 @@ function create(o){
  }
  function render(time=0){
   frame=0;const scene=getScene(),items=scene?.lights||[],cell=o.cell();
-  if(scene?.id!==sceneId){sceneId=scene?.id;closeEditor();markerKey=listKey=lightingKey='';}
+  if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey='';}
   if(selected&&!current())closeEditor();
   const key=JSON.stringify([cell,items]);
   if(key!==lightingKey){lightingKey=key;activeLights=prepare(items,cell);
@@ -124,16 +124,17 @@ function create(o){
   }
   for(const [token,value] of updates)applyToken(token,value);
   for(const token of lit)if(!token.isConnected)clearToken(token);
-  if(moving&&time-lastMotion>=24){lastMotion=time;schedule();}else if(moving){schedule();}
+  if(moving)scheduleMotion();
  }
- function schedule(){if(!frame)frame=requestAnimationFrame(render);}
+ function schedule(){if(frame&&!motionFrame)return;if(frame)cancelAnimationFrame(frame);motionFrame=false;frame=requestAnimationFrame(render);}
+ function scheduleMotion(){if(!frame){motionFrame=true;frame=requestAnimationFrame(time=>{frame=0;motionFrame=false;if(time-lastMotion<30){scheduleMotion();return;}lastMotion=time;render(time);});}}
  function refresh(){const l=current();if(l&&!editor.hidden&&!editor.contains(document.activeElement))refreshEditor();schedule();}
  tool.addEventListener('click',()=>{if(canEdit())dockSwitch.request('lights',!dockSwitch.requested('lights'));});
- palette.addEventListener('pointerdown',e=>{if(!canEdit()||e.button!==0)return;paletteDrag={pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false};palette.setPointerCapture?.(e.pointerId);});
+ palette.addEventListener('pointerdown',e=>{if(!canEdit()||e.button!==0)return;suppressClick=false;paletteDrag={pointer:e.pointerId,x:e.clientX,y:e.clientY,moved:false};palette.setPointerCapture?.(e.pointerId);});
  palette.addEventListener('pointermove',e=>{if(paletteDrag?.pointer===e.pointerId&&Math.hypot(e.clientX-paletteDrag.x,e.clientY-paletteDrag.y)>8)paletteDrag.moved=true;});
- palette.addEventListener('pointerup',e=>{const d=paletteDrag;paletteDrag=null;if(d?.pointer!==e.pointerId||!d.moved)return;suppressClick=true;const p=o.toWorld(e.clientX,e.clientY);if(p.insideViewport&&p.y>=0&&p.x>=0)add(p);setTimeout(()=>{suppressClick=false;},0);});
+ palette.addEventListener('pointerup',e=>{const d=paletteDrag;paletteDrag=null;if(d?.pointer!==e.pointerId||!d.moved)return;suppressClick=true;const p=o.toWorld(e.clientX,e.clientY);const world=o.world();if(p.insideViewport&&p.x>=0&&p.y>=0&&p.x<=world.width&&p.y<=world.height)add(p);setTimeout(()=>{suppressClick=false;},350);});
  palette.addEventListener('pointercancel',()=>{paletteDrag=null;});
- palette.addEventListener('click',()=>{if(!suppressClick)add();});
+ palette.addEventListener('click',()=>{if(suppressClick){suppressClick=false;return;}add();});
  color.addEventListener('input',()=>mutate({color:color.value}));
  for(const [range,number,key,min,max] of [[intensity,intensityNumber,'intensity',0,100],[radius,radiusNumber,'radius',1,MAX_RADIUS]]){
   range.addEventListener('input',()=>{number.value=range.value;mutate({[key]:Number(range.value)});});
