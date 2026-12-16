@@ -21,7 +21,21 @@
   }
   return shared(combine(shared(base),shared(local),shared(remote)));
  }
+ // Detect a pure position update in the visible scene. All other changes must
+ // use the normal reconciliation (life/death, permissions, lights, grid, etc.).
+ function positionChanges(before,incoming){
+  const a=shared(before),b=shared(incoming),id=a.activeSceneId;
+  if(!id||id!==b.activeSceneId)return null;
+  const old=a.scenes.find(s=>s.id===id),next=b.scenes.find(s=>s.id===id);
+  if(!old||!next||old.tokens.length!==next.tokens.length)return null;
+  const changes=[];
+  for(let i=0;i<old.tokens.length;i++){
+   const x=old.tokens[i],y=next.tokens[i];if(x.id!==y.id)return null;
+   if(x.col!==y.col||x.row!==y.row){changes.push({id:y.id,col:y.col,row:y.row});y.col=x.col;y.row=x.row;}
+  }
+  return JSON.stringify(a)===JSON.stringify(b)?changes:null;
+ }
  function encodePart(text,revision){return JSON.stringify({part:text,revision});}
  function decodePart(text){try{const value=JSON.parse(text);if(typeof value?.part==='string'&&Number.isSafeInteger(value.revision))return {text:value.part,revision:value.revision}}catch{}return {text,revision:0};}
- const api={shared,merge,canonical,encodePart,decodePart};if(typeof module==='object')module.exports=api;else root.RealtimeProject=api;
+ const api={shared,merge,canonical,positionChanges,encodePart,decodePart};if(typeof module==='object')module.exports=api;else root.RealtimeProject=api;
 })(globalThis);

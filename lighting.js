@@ -201,9 +201,10 @@ function containedImageRect(rect,image){
 // Do NOT blend transparent black stamps directly: that accumulates opacity.
 // No pixel reads, so remote/cloud image assets remain usable without CORS.
 function createShadowRenderer(canvas,onChange=()=>{}){
- const context=canvas.getContext('2d',{alpha:true}),stamp=document.createElement('canvas'),scratch=stamp.getContext('2d'),coverage=document.createElement('canvas'),coverageContext=coverage.getContext('2d'),cast=document.createElement('canvas'),castContext=cast.getContext('2d'),sprites=new Map();
- let renderedKey='';
- function clear(){renderedKey='';canvas.hidden=true;}
+ const context=canvas.getContext('2d',{alpha:true}),stamp=document.createElement('canvas'),scratch=stamp.getContext('2d'),coverage=document.createElement('canvas'),coverageContext=coverage.getContext('2d'),cast=document.createElement('canvas'),castContext=cast.getContext('2d'),sprites=new Map(),staticBase=document.createElement('canvas'),staticContext=staticBase.getContext('2d'),staticBlockers=document.createElement('canvas'),blockerContext=staticBlockers.getContext('2d');
+ const castCache=new Map(),CAST_CACHE_BYTES=16*1024*1024;let castCacheBytes=0,castCacheScope='';
+ let renderedKey='',staticKey='',staticDrawn=false,spriteRevision=0,lastStats={staticRebuilt:false,staticCasters:0,movingCasters:0};
+ function clear(){renderedKey=staticKey=castCacheScope='';castCache.clear();castCacheBytes=0;canvas.hidden=true;}
  function buildMask(image){
   const mask=document.createElement('canvas'),ratio=Math.min(1,256/Math.max(image.naturalWidth,image.naturalHeight));
   mask.width=Math.max(1,Math.round(image.naturalWidth*ratio));mask.height=Math.max(1,Math.round(image.naturalHeight*ratio));
@@ -246,27 +247,24 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   // A displayed CDN image may not have been CORS-loaded. Do not change the
   // visible token: request one anonymous copy solely to infer alpha contacts.
   if(!known&&!contacts&&typeof src==='string'&&typeof root.Image==='function'){
-   const copy=new root.Image();copy.crossOrigin='anonymous';copy.onload=()=>{if(sprites.get(key)!==value)return;const clean=buildMask(copy),points=clean&&contactsFor(clean);if(points?.length){value.parts=partsFor(clean,points);renderedKey='';onChange();}};copy.src=src;
+   const copy=new root.Image();copy.crossOrigin='anonymous';copy.onload=()=>{if(sprites.get(key)!==value)return;const clean=buildMask(copy),points=clean&&contactsFor(clean);if(points?.length){value.parts=partsFor(clean,points);spriteRevision++;renderedKey=staticKey='';onChange();}};copy.src=src;
   }
   return value;
  }
- function render(lights,tokens,view,lightingKey){
-  if(!context||!scratch||!coverageContext||!castContext||!view||!lights.length||!tokens.length){clear();return;}
+ function drawCasts(target,lights,tokens,view,cacheable=false){
   const {left,top,ratio,pixelWidth:W,pixelHeight:H}=view;
-  const key=JSON.stringify([lightingKey,view,tokens.map(({rect,image})=>[rect,image?.currentSrc||image?.src,image?.complete,image?.naturalWidth,image?.naturalHeight])]);
-  if(key===renderedKey)return;renderedKey=key;
-  if(canvas.width!==W)canvas.width=W;if(canvas.height!==H)canvas.height=H;
-  Object.assign(canvas.style,{left:left+'px',top:top+'px',width:W/ratio+'px',height:H/ratio+'px'});
-  context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';context.fillStyle='#fff';context.fillRect(0,0,W,H);
-  context.globalCompositeOperation='darken';
-  let drawn=false;
-  const preparedTokens=[];
-  for(const {rect,image} of tokens){
-   if(!image?.complete||!image.naturalWidth||!image.naturalHeight)continue;
-   const fit=containedImageRect(rect,image);preparedTokens.push({image,fit});
+  let drawn=false,casters=0;
+  target.setTransform(1,0,0,1,0,0);target.globalCompositeOperation='darken';
+  for(const {image,fit} of tokens){
    for(const l of lights){
+    const cacheKey=cacheable?JSON.stringify([l.id,image.currentSrc||image.src,image.naturalWidth,image.naturalHeight,fit]):null;
+    const cached=cacheable&&castCache.get(cacheKey);
+    if(cached){castCache.delete(cacheKey);castCache.set(cacheKey,cached);target.drawImage(cached.canvas,cached.x,cached.y);drawn=true;continue;}
     const p=shadowProjection(l,fit);if(!p)continue;
-    const sprite=silhouette(image);if(!sprite)continue;
+    // Reject casters whose farthest possible shadow cannot reach the viewport.
+    const margin=p.length*1.7+Math.max(fit.width,fit.height)+p.blur*3+2;
+    if(fit.left+fit.width+margin<left||fit.top+fit.height+margin<top||fit.left-margin>left+view.width||fit.top-margin>top+view.height)continue;
+    const sprite=silhouette(image);if(!sprite)continue;casters++;
     const projections=sprite.parts.map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
     p.left=Math.min(...projections.map(q=>q.left))-pad;p.top=Math.min(...projections.map(q=>q.top))-pad;
     p.right=Math.max(...projections.map(q=>q.right))+pad;p.bottom=Math.max(...projections.map(q=>q.bottom))+pad;
@@ -336,22 +334,61 @@ function createShadowRenderer(canvas,onChange=()=>{}){
     }
     // The mask now contains one cast only; flatten to opaque gray on white.
     scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='destination-over';scratch.fillStyle='#fff';scratch.fillRect(0,0,w,h);
-    context.drawImage(stamp,0,0,w,h,x0,y0,w,h);drawn=true;
+    if(cacheable&&w*h*4<=CAST_CACHE_BYTES/8){
+     const bytes=w*h*4;
+     while(castCacheBytes+bytes>CAST_CACHE_BYTES&&castCache.size){const first=castCache.keys().next().value,entry=castCache.get(first);castCacheBytes-=entry.bytes;castCache.delete(first);}
+     const tile=document.createElement('canvas');tile.width=w;tile.height=h;
+     const tileContext=tile.getContext('2d');if(tileContext){tileContext.drawImage(stamp,0,0,w,h,0,0,w,h);castCache.set(cacheKey,{canvas:tile,x:x0,y:y0,bytes});castCacheBytes+=bytes;}
+    }
+    target.drawImage(stamp,0,0,w,h,x0,y0,w,h);drawn=true;
    }
   }
-  if(drawn){
-   // Ground shadows must not darken the visible artwork of ANY token,
-   // even one that is outside the light or does not itself cast a shadow.
-   context.globalCompositeOperation='destination-out';
-   context.setTransform(ratio,0,0,ratio,-left*ratio,-top*ratio);
-   for(const {image,fit} of preparedTokens){
-    if(fit.left+fit.width<left||fit.top+fit.height<top||fit.left>left+view.width||fit.top>top+view.height)continue;
-    const sprite=silhouette(image);if(sprite)context.drawImage(sprite.mask,fit.left,fit.top,fit.width,fit.height);
-   }
-  }
-  context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';canvas.hidden=!drawn;
+  return {drawn,casters};
  }
- return {render,clear};
+ function drawBlockers(target,tokens,view){
+  const {left,top,ratio}=view;
+  target.setTransform(ratio,0,0,ratio,-left*ratio,-top*ratio);
+  for(const {image,fit} of tokens){
+   if(fit.left+fit.width<left||fit.top+fit.height<top||fit.left>left+view.width||fit.top>top+view.height)continue;
+   const sprite=silhouette(image);if(sprite)target.drawImage(sprite.mask,fit.left,fit.top,fit.width,fit.height);
+  }
+  target.setTransform(1,0,0,1,0,0);
+ }
+ function resize(layer,W,H){if(layer.width!==W)layer.width=W;if(layer.height!==H)layer.height=H;}
+ function render(lights,tokens,view,lightingKey,{cacheCasts=true}={}){
+  if(!context||!scratch||!coverageContext||!castContext||!staticContext||!blockerContext||!view||!lights.length||!tokens.length){clear();return;}
+  const {left,top,ratio,pixelWidth:W,pixelHeight:H}=view;
+  const signature=({rect,image,moving})=>[rect,image?.currentSrc||image?.src,image?.complete,image?.naturalWidth,image?.naturalHeight,!!moving];
+  const fixed=tokens.filter(t=>!t.moving),mobile=tokens.filter(t=>t.moving);
+  const scope=JSON.stringify([lightingKey,view,spriteRevision,cacheCasts]);
+  if(scope!==castCacheScope){castCacheScope=scope;castCache.clear();castCacheBytes=0;}
+  const nextStaticKey=JSON.stringify([scope,fixed.map(signature)]);
+  const key=JSON.stringify([nextStaticKey,mobile.map(signature)]);
+  if(key===renderedKey)return;renderedKey=key;
+  const prepareTokens=list=>list.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({image,rect})=>({image,fit:containedImageRect(rect,image)}));
+  lastStats={staticRebuilt:nextStaticKey!==staticKey,staticCasters:0,movingCasters:0};
+  if(nextStaticKey!==staticKey){
+   staticKey=nextStaticKey;
+   resize(staticBase,W,H);resize(staticBlockers,W,H);
+   staticContext.setTransform(1,0,0,1,0,0);staticContext.globalCompositeOperation='source-over';staticContext.fillStyle='#fff';staticContext.fillRect(0,0,W,H);
+   const stationary=prepareTokens(fixed),result=drawCasts(staticContext,lights,stationary,view,cacheCasts);
+   staticDrawn=result.drawn;lastStats.staticCasters=result.casters;
+   // Cache silhouettes of all stationary tokens separately. Erase only after
+   // composing moving and stationary shadows, so overlap never stacks.
+   blockerContext.setTransform(1,0,0,1,0,0);blockerContext.globalCompositeOperation='source-over';blockerContext.clearRect(0,0,W,H);
+   drawBlockers(blockerContext,stationary,view);
+  }
+  resize(canvas,W,H);
+  Object.assign(canvas.style,{left:left+'px',top:top+'px',width:W/ratio+'px',height:H/ratio+'px'});
+  context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='copy';context.drawImage(staticBase,0,0);
+  const dynamic=prepareTokens(mobile),result=drawCasts(context,lights,dynamic,view);lastStats.movingCasters=result.casters;
+  if(staticDrawn||result.drawn){
+   context.globalCompositeOperation='destination-out';
+   context.drawImage(staticBlockers,0,0);drawBlockers(context,dynamic,view);
+  }
+  context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';canvas.hidden=!(staticDrawn||result.drawn);
+ }
+ return {render,clear,stats:()=>({...lastStats})};
 }
 
 function validate(l){
@@ -503,7 +540,7 @@ function create(o){
  let applyingDock=false,selected=null,sceneId=null,drag=null,paletteDrag=null,suppressClick=false,frame=0,motionFrame=false,lightingKey='',markerKey='',listKey='',activeLights=[],lit=new Set(),lastMotion=0,loading=false;
  const canEdit=()=>!loading&&o.canEdit(),getScene=()=>o.getScene(),lights=()=>getScene()?.lights||[];
  const current=()=>lights().find(l=>l.id===selected);
- const markerNodes=new Map(),tokenCache=new WeakMap(),focalNodes=new Map();
+ const markerNodes=new Map(),tokenCache=new WeakMap(),tokenRenderCache=new WeakMap(),focalNodes=new Map();
  const ns='http://www.w3.org/2000/svg',aimGuide=document.createElementNS(ns,'svg'),aimOutline=document.createElementNS(ns,'path'),aimAxis=document.createElementNS(ns,'line'),softTrack=document.createElementNS(ns,'path'),aimHandle=document.createElement('button'),softHandle=document.createElement('button');
  aimGuide.setAttribute('class','light-aim-guide');aimGuide.setAttribute('aria-hidden','true');aimGuide.setAttribute('focusable','false');softTrack.setAttribute('class','light-softness-track');aimGuide.append(aimOutline,aimAxis,softTrack);
  aimHandle.type='button';aimHandle.className='light-aim-handle';aimHandle.setAttribute('aria-label','Ajustar direção e alcance do cone');aimHandle.title='Arraste para girar ou ajustar o alcance. Setas esquerda/direita giram; cima/baixo alteram alcance.';
@@ -688,26 +725,42 @@ function create(o){
   renderMarkers(items);renderAim();if(!editor.hidden)positionEditor();
   const shadowLights=activeLights.filter(castsShadows);
   if(shadowRenderer)workspace.dataset.dynamicShadows=String(shadowLights.length>0);
-  if(!activeLights.length){for(const token of lit)clearToken(token);shadowRenderer?.clear();return;}
+  if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera();
-  const all=o.tokens(),updates=[],shadowTokens=[];let moving=false;
-  for(const token of all){if(!token.isConnected||token.dataset.dead==='true'){updates.push([token,null]);continue;}
-   const grid=o.tokenGrid(token);let rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
-   if(token.classList.contains('token--moving')||token.classList.contains('token--remote-moving')){moving=true;const r=token.getBoundingClientRect();rect={left:(r.left-bounds.left-camera.x)/scale,top:(r.top-bounds.top-camera.y)/scale,width:r.width/scale,height:r.height/scale};}
-   updates.push([token,tokenLightLayers(activeLights,rect)]);
-   shadowTokens.push({rect,image:token.querySelector('.token__image')});
+  const all=o.tokens(),updates=[],shadowTokens=[];let moving=false,movingCount=0;
+  for(const token of all){if(!token.isConnected||token.dataset.dead==='true'){tokenRenderCache.delete(token);updates.push([token,null]);continue;}
+   const grid=o.tokenGrid(token),image=token.querySelector('.token__image');let rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
+   const inMotion=token.classList.contains('token--moving')||token.classList.contains('token--remote-moving')||!!o.tokenMoving?.(token);
+   if(inMotion){moving=true;movingCount++;const visual=o.visualTokenRect?.(token);if(visual)rect=visual;else if(!o.visualTokenRect){const r=token.getBoundingClientRect();rect={left:(r.left-bounds.left-camera.x)/scale,top:(r.top-bounds.top-camera.y)/scale,width:r.width/scale,height:r.height/scale};}}
+   const imageKey=image?.currentSrc||image?.src,prev=tokenRenderCache.get(token);
+   if(!prev||prev.light!==lightingKey||prev.image!==imageKey||prev.left!==rect.left||prev.top!==rect.top||prev.width!==rect.width||prev.height!==rect.height){
+    updates.push([token,tokenLightLayers(activeLights,rect)]);tokenRenderCache.set(token,{light:lightingKey,image:imageKey,...rect});
+   }
+   shadowTokens.push({rect,image,moving:inMotion});
   }
   for(const [token,value] of updates)applyToken(token,value);
-  for(const token of lit)if(!token.isConnected)clearToken(token);
+  for(const token of lit)if(!token.isConnected){clearToken(token);tokenRenderCache.delete(token);}
   // Keep a bounded offscreen surface during large formations and many lights.
   // Static scenes retain full resolution; while dragging or moving, adapt
   // raster density to the number of candidate token/source pairs.
-  const shadowQuality=(moving||drag||aimDrag||softDrag)?clamp(Math.sqrt(100/Math.max(1,shadowTokens.length*shadowLights.length)),.4,1):1;
-  shadowRenderer?.render(shadowLights,shadowTokens,shadowViewport(o.world(),bounds,camera,scale,root.devicePixelRatio||1,shadowQuality),lightingKey);
+  const interactive=moving||drag||aimDrag||softDrag,pairs=shadowTokens.length*shadowLights.length,coarse=o.lowPower?.()??false;
+  // Keep the normal raster density stable when just a few tokens move;
+  // this lets the first/last frame reuse cached stationary cast stamps.
+  const baseQuality=coarse?.72:1,work=(drag||aimDrag||softDrag)?pairs:movingCount*shadowLights.length;
+  const budget=coarse?35:90,quality=interactive&&work>budget?clamp(baseQuality*Math.sqrt(budget/work),.38,baseQuality):baseQuality;
+  // High-DPI tablet screens need fewer raster pixels, not less map detail.
+  const dpr=Math.min(root.devicePixelRatio||1,coarse?1.25:2);
+  const beforeRender=root.performance?.now?.()??0;
+  shadowRenderer?.render(shadowLights,shadowTokens,shadowViewport(o.world(),bounds,camera,scale,dpr,quality),lightingKey,{cacheCasts:!(drag||aimDrag||softDrag)});
+  const cost=(root.performance?.now?.()??beforeRender)-beforeRender;
+  // Animation itself stays on the compositor. Lighting has its own adaptive
+  // budget and catches up to the exact full-quality destination when idle.
+  motionInterval=Math.max(coarse?42:28,Math.min(120,Math.ceil(cost*1.75)),movingCount*shadowLights.length>100?65:0);
   if(moving)scheduleMotion();
  }
+ let motionInterval=33;
  function schedule(){if(frame&&!motionFrame)return;if(frame)cancelAnimationFrame(frame);motionFrame=false;frame=requestAnimationFrame(render);}
- function scheduleMotion(){if(!frame){motionFrame=true;frame=requestAnimationFrame(time=>{frame=0;motionFrame=false;if(time-lastMotion<30){scheduleMotion();return;}lastMotion=time;render(time);});}}
+ function scheduleMotion(){if(!frame){motionFrame=true;frame=requestAnimationFrame(time=>{frame=0;motionFrame=false;if(time-lastMotion<motionInterval){scheduleMotion();return;}lastMotion=time;render(time);});}}
  function refresh(){const l=current();if(l&&!editor.hidden&&!editor.contains(document.activeElement))refreshEditor();schedule();}
  tool.addEventListener('click',()=>{if(canEdit())dockSwitch.request('lights',!dockSwitch.requested('lights'));});
  for(const [button,type] of [[palette,'radial'],[focalPalette,'focal'],[cylindricalPalette,'cylindrical']]){

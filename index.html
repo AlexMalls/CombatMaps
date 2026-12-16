@@ -1007,8 +1007,8 @@
     }
 
     .token--moving, .token--remote-moving {
-      transition: left 600ms cubic-bezier(0.42, 0, 0.58, 1), top 600ms cubic-bezier(0.42, 0, 0.58, 1);
-      will-change: left, top;
+      /* A single compositor transform moves the whole token, not its layout. */
+      will-change: transform;
     }
     .token-action-menu {
       position: absolute;
@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=cylindrical1">
+  <link rel="stylesheet" href="lighting.css?v=motion3">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1963,9 +1963,10 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="lighting.js?v=cylindrical2"></script>
+  <script src="lighting.js?v=motion3"></script>
   <script src="project-store.js?v=focal7"></script>
-  <script src="realtime-project.js"></script>
+  <script src="realtime-project.js?v=motion3"></script>
+  <script src="token-motion.js?v=motion3"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
 (function(root){
@@ -1997,7 +1998,7 @@
   <script src="shared-demonstrations.js?v=presence2"></script>
   <script src="movement-requests.js"></script>
   <script src="firebase-project.js?v=presence2"></script>
-  <script src="project-controller.js"></script>
+  <script src="project-controller.js?v=motion3"></script>
   <script src="command-bar.js?v=map-links-2"></script>
   <script src="grid-area-tools.js"></script>
   <script src="world-geometry.js"></script>
@@ -2195,6 +2196,8 @@
       let tokenStatusDrag = null;
       let commandBar = null;
       let lightingController = null;
+      const tokenMotion = TokenMotion.create({onFinish: () => { lightingController?.schedule(); scheduleTokenStatusPositions(); }});
+      const tokenImageGeometry = new WeakMap();
       let statusLongClickToken = null;
       let statusLongClickUntil = 0;
 
@@ -4916,6 +4919,7 @@
         window.setTimeout(() => {
           items.forEach(({ token }) => token.classList.remove("token--moving"));
           state.isMoving = false;
+          window.dispatchEvent(new Event("combatmaps-movement-settled"));
           updateAllTokens();
           updateMovementHistoryUI();
           debugLog("history", "movimento desfeito", {
@@ -5011,6 +5015,7 @@
         window.setTimeout(() => {
           items.forEach(({ token }) => token.classList.remove("token--moving"));
           state.isMoving = false;
+          window.dispatchEvent(new Event("combatmaps-movement-settled"));
           updateAllTokens();
           updateMovementHistoryUI();
           debugLog("history", "movimento refeito", {
@@ -5023,26 +5028,26 @@
       }
 
       function updateTokenGeometry(token) {
-        scheduleTokenStatusPositions();
         const cellSize = state.size;
         const origin = getGridOrigin(cellSize);
         const tokenGrid = getTokenGridState(token);
         const tokenPixels = tokenGrid.size * cellSize;
-        token.style.left = `${origin.x + tokenGrid.col * cellSize}px`;
-        token.style.top = `${origin.y + tokenGrid.row * cellSize}px`;
-        token.style.width = `${tokenPixels}px`;
-        token.style.height = `${tokenPixels}px`;
-        token.style.setProperty("--token-number-size", `${Math.max(10, Math.min(24, cellSize * 0.34))}px`);
-
+        const changed=tokenMotion.set(token,{left:origin.x+tokenGrid.col*cellSize,top:origin.y+tokenGrid.row*cellSize,width:tokenPixels,height:tokenPixels},token.classList.contains("token--moving")||token.classList.contains("token--remote-moving"));
         const image = token.querySelector(".token__image");
         if (image) {
           const sourceWidth = image.naturalWidth || Number(image.getAttribute("width")) || 1088;
           const sourceHeight = image.naturalHeight || Number(image.getAttribute("height")) || 1086;
           const fit = Math.min(tokenPixels / sourceWidth, tokenPixels / sourceHeight);
-          image.style.setProperty("--token-native-fit", String(fit));
-          image.style.setProperty("--token-native-shadow-offset", `${3 / fit}px`);
-          image.style.setProperty("--token-native-shadow-blur", `${3 / fit}px`);
+          const key = [cellSize,fit,sourceWidth,sourceHeight].join(":");
+          if(tokenImageGeometry.get(token)!==key){
+            tokenImageGeometry.set(token,key);
+            token.style.setProperty("--token-number-size", `${Math.max(10, Math.min(24, cellSize * 0.34))}px`);
+            image.style.setProperty("--token-native-fit", String(fit));
+            image.style.setProperty("--token-native-shadow-offset", `${3 / fit}px`);
+            image.style.setProperty("--token-native-shadow-blur", `${3 / fit}px`);
+          }
         }
+        if(changed)scheduleTokenStatusPositions();
 
         // Só libera a pintura depois de left/top/width/height e da escala nativa estarem definidos.
         token.dataset.positioned = "true";
@@ -5689,6 +5694,8 @@
           plan.forEach(({ token }) => token.classList.remove("token--moving"));
           state.isMoving = false;
           state.moveSelectionOrder = [];
+          lightingController?.schedule();
+          window.dispatchEvent(new Event("combatmaps-movement-settled"));
           updateMovementHistoryUI();
           clearAllGridPoints();
           clearTokenSelection();
@@ -7812,18 +7819,34 @@
       function animateRemoteMovement(token) {
         clearTimeout(remoteMovementTimers.get(token));
         token.classList.add("token--remote-moving");
-        // Commit the visible starting position before applying server coordinates.
-        // Retargeting an ongoing CSS transition starts from its current position.
-        token.getBoundingClientRect();
+        // The compositor track samples the current visual point when retargeted;
+        // never force layout for every token in a remote movement.
         remoteMovementTimers.set(token, window.setTimeout(() => {
           token.classList.remove("token--remote-moving");
           remoteMovementTimers.delete(token);
+          lightingController?.schedule();
           scheduleTokenStatusPositions();
         }, 640));
       }
       function applyRealtimeProject(input) {
         const incoming = ProjectStore.validateProject(input), before = snapshotProject();
-        const local = realtimeLocalSettings();
+        // Pure movement snapshots must not rebuild the grid, catalog, token
+        // life UI, thumbnails, or scene background while the tokens animate.
+        const moves=RealtimeProject.positionChanges(before,incoming);
+        if(moves!==null){
+          const byId=new Map(tokens.map(token=>[getTokenInfo(token)?.id,token]));
+          if(moves.every(move=>byId.has(move.id))){
+            for(const move of moves){
+              const token=byId.get(move.id);
+              if(token.isConnected&&getTokenInfo(token)?.life>0)animateRemoteMovement(token);
+              token.dataset.gridCol=String(move.col);token.dataset.gridRow=String(move.row);
+              updateTokenGeometry(token);
+            }
+            if(moves.length){clearAllGridPoints();clearMovementHistory("atualização compartilhada");updateTokenSelectionNumbers();commandBar?.refresh();lightingController?.schedule();}
+            return;
+          }
+        }
+        const local = Object.fromEntries(Object.entries(before.settings).filter(([key]) => !["visible", "absolute", "distance", "opacity", "size"].includes(key)));
         const same = (a, b) => JSON.stringify(RealtimeProject.canonical(a)) === JSON.stringify(RealtimeProject.canonical(b));
         const oldScene = scenes.find(scene => scene.id === activeSceneId), newScene = incoming.scenes.find(scene => scene.id === incoming.activeSceneId);
         if (incoming.activeSceneId !== activeSceneId || !same(oldScene?.canvas, newScene?.canvas)) {
@@ -7847,6 +7870,7 @@
             let token = units.get(value.id);
             if (token && getTokenInfo(token)?.typeId !== value.typeId) { cancelTokenDeath(token); closeTokenStatus(token); token.remove(); tokenData.delete(value.id); tokenIds.delete(token); token = null; }
             const previousLife = token ? getTokenInfo(token)?.life : undefined;
+            const previousMaxLife=token?getTokenInfo(token)?.maxLife:undefined,previousStatus=token?getTokenInfo(token)?.status:undefined;
             if (token?.isConnected && previousLife > 0 && value.life > 0 && saved.id === activeSceneId && oldScene?.grid.size === saved.grid.size &&
                 Number(token.dataset.gridSize) === value.size &&
                 (Number(token.dataset.gridCol) !== value.col || Number(token.dataset.gridRow) !== value.row)) animateRemoteMovement(token);
@@ -7855,7 +7879,7 @@
             Object.assign(getTokenInfo(token), { life: value.life, maxLife: value.maxLife, status: value.status });
             const image = token.querySelector(".token__image"), source = TOKEN_TYPES[value.typeId].image;
             if (image.getAttribute("src") !== source) image.src = source;
-            updateTokenHealthVisuals(token);
+            if(previousLife!==value.life||previousMaxLife!==value.maxLife||previousStatus!==value.status)updateTokenHealthVisuals(token);
             // A morte é uma mudança de vida, não uma exclusão. Não repetir em snapshots iguais.
             reconcileRemoteTokenLife(token, previousLife, value.life, token.parentElement === workspaceLayers && saved.id === activeSceneId);
             const panel = tokenStatusPanels.get(value.id); if (panel) panel.status.textContent = value.status;
@@ -8341,7 +8365,7 @@
       lightingController=CombatLighting.create({
         dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),cylindricalPalette:document.getElementById("light-cylindrical"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),shadowCanvas:document.getElementById("scene-shadow-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
         canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
-        getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,
+        getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,visualTokenRect:tokenMotion.visual,tokenMoving:tokenMotion.active,lowPower:()=>touchCapable&&matchMedia("(pointer: coarse)").matches,
         toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
         tokenOpen:()=>state.tokenDockOpen,setTokenOpen:setTokenDockOpen,closeSceneDock:()=>setSceneDockOpen(false)
       });

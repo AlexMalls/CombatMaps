@@ -13,7 +13,7 @@ function setup(){
     movementHistory:[],movementRedoHistory:[],MOVEMENT_HISTORY_LIMIT:5,hasPriorityTool:()=>false,
     scheduleTokenStatusPositions(){},updateMovementHistoryUI(){},debugLog(){},closeTokenStatus(){},
     deselectToken:t=>{t.dataset.selected='false'},closeTokenActionMenu(){},updateTokenGeometry(){},updateTokenSelectionNumbers(){},updateGridPointMarkers(){},updateAllTokens(){},
-    requestAnimationFrame:fn=>fn(),window:{setTimeout(fn,delay){const id=++next;timers.set(id,{fn,delay});return id},clearTimeout:id=>timers.delete(id)},
+    requestAnimationFrame:fn=>fn(),Event:class{constructor(type){this.type=type}},window:{dispatchEvent(){},setTimeout(fn,delay){const id=++next;timers.set(id,{fn,delay});return id},clearTimeout:id=>timers.delete(id)},
     workspaceCard:{getBoundingClientRect:()=>({left:0,top:0})},
     tokenStatusLayer:{append(node){c.puff=node}},document:{activeElement:null,createElement(){return {style:{},setAttribute(){},remove(){this.removed=true}}}},
     removeLastGridPoint:()=>false,hasSelectedToken:()=>false,clearTokenSelection(){}});

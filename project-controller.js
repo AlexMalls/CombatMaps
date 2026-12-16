@@ -56,6 +56,9 @@
   const picker=byId('project-import-file');byId('project-import').onclick=()=>picker.click();
   picker.onchange=async()=>{const file=picker.files?.[0];picker.value='';if(!file||!ready||sending)return;try{if(file.size>6000000)throw Error('Arquivo de projeto muito grande.');const imported=ProjectStore.validateProject(JSON.parse(await file.text())),project=bridge.prepareImport?bridge.prepareImport(imported):imported;if(!ready||sending)return;if(!confirm('Substituir o projeto compartilhado pelos dados importados?'))return;bridge.restore(project);replaceNext=true;await sync.flush(true);drain()}catch(error){report('error',error)}};
   for(const event of ['pointerup','pointercancel','change','click','keyup'])document.addEventListener(event,()=>setTimeout(capture,80),true);
+  // Capture the authoritative destinations as soon as an animation settles;
+  // the existing cloud revision/merge and save-rate protections still apply.
+  window.addEventListener('combatmaps-movement-settled',capture);
   const timer=setInterval(capture,500);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)capture()});
   window.addEventListener('combatmaps-session-ended',()=>{

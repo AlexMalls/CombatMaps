@@ -71,3 +71,26 @@ test('cylindrical shadows use parallel rays and stop at the rectangular border',
   render({direction:90},'vertical');assert.ok(px(200,240)<100);assert.equal(px(200,270),255);
  }finally{global.document=previousDocument;}
 });
+
+test('motion snapshots reuse stationary shadow casts and token blockers, with the same pixels as a full redraw',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,previousDocument=global.document;
+ global.document={createElement(){const c=createCanvas(300,150);c.style={};return c;}};
+ try{
+  const c=document.createElement('canvas'),r=Lighting.createShadowRenderer(c),reference=document.createElement('canvas'),full=Lighting.createShadowRenderer(reference);
+  const art=createCanvas(40,40),ctx=art.getContext('2d');ctx.fillStyle='#39f';ctx.fillRect(8,8,24,24);
+  const image=await loadImage(art.toBuffer('image/png')),tokens=Array.from({length:30},(_,i)=>({image,rect:{left:40+(i%10)*48,top:60+Math.floor(i/10)*60,width:40,height:40},moving:i===0}));
+  const view=Lighting.shadowViewport({width:640,height:420},{width:640,height:420},{x:0,y:0},1,1);
+  const lights=Lighting.prepare([{id:'a',type:'radial',x:20,y:10,color:'#ffffff',intensity:100,radius:30,enabled:true,dynamicDistance:false,shadowHeight:25,shadowDynamicDefinition:false,shadowDefinition:100}],48);
+  r.render(lights,tokens,view,'fixed');assert.equal(r.stats().staticRebuilt,true);assert.equal(r.stats().staticCasters,29);
+  for(const dx of [12,28,42]){
+   tokens[0].rect.left=40+dx;r.render(lights,tokens,view,'fixed');
+   assert.deepEqual(r.stats(),{staticRebuilt:false,staticCasters:0,movingCasters:1});
+   full.render(lights,tokens.map(t=>({...t,moving:false})),view,'full-'+dx);
+   const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data,expected=reference.getContext('2d').getImageData(0,0,c.width,c.height).data;
+   // Sequential versus grouped Porter-Duff alpha can differ by 1 due to
+   // intermediate 8-bit rounding, but the rendered effects must agree.
+   let largest=0;for(let i=0;i<data.length;i++)largest=Math.max(largest,Math.abs(data[i]-expected[i]));assert.ok(largest<=2,'pixel delta '+largest);
+  }
+  tokens[0].moving=false;r.render(lights,tokens,view,'fixed');assert.equal(r.stats().staticRebuilt,true);assert.ok(r.stats().staticCasters<=1);
+ }finally{global.document=previousDocument;}
+});

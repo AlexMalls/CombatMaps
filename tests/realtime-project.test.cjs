@@ -10,3 +10,13 @@ test('normalized shared data ignores object key order and is idempotent',()=>{as
 test('editing one scene size while another client switches scenes cannot alter the second grid',()=>{const base=project();base.scenes.push({id:'s2',grid:{opacity:5,size:48},tokens:[]});const local=structuredClone(base),remote=structuredClone(base);local.settings.opacity=70;local.scenes[0].grid.size=70;remote.activeSceneId='s2';remote.settings.opacity=5;const merged=rt.merge(base,local,remote);assert.equal(merged.activeSceneId,'s2');assert.equal(merged.scenes[0].grid.size,70);assert.equal(merged.scenes[1].grid.size,48);assert.equal(merged.settings.opacity,undefined)});
 test('different insertion order of identical catalog and token IDs cannot trigger echo saves',()=>{const a=project(),b=structuredClone(a);b.scenes[0].tokens.reverse();assert.equal(JSON.stringify(rt.shared(a)),JSON.stringify(rt.shared(b)))});
 test('local grid appearance never enters shared data in scenes, maps or empty rooms',()=>{const p=project();p.maps=[{id:'m',grid:{visible:false,opacity:55,size:24,distance:2}}];const s=rt.shared(p);assert.equal(s.scenes[0].grid.opacity,undefined);assert.equal(s.maps[0].grid.visible,undefined);assert.equal(s.maps[0].grid.size,24);p.activeSceneId=null;assert.deepEqual(rt.shared(p).settings,{size:48})});
+test('remote movement-only detection ignores local camera and grid appearance and reports only changed IDs',()=>{
+ const a=project(),b=structuredClone(a);b.scenes[0].tokens[1].col=8;b.scenes[0].tokens.reverse();b.settings.cameraZoom=3;b.scenes[0].grid.opacity=80;
+ assert.deepEqual(rt.positionChanges(a,b),[{id:'b',col:8,row:0}]);assert.equal(a.scenes[0].tokens[1].col,4);assert.equal(b.scenes[0].tokens[0].col,8);
+});
+test('movement fast path rejects health, light, catalog, size, scene and membership changes',()=>{
+ const a=project();
+ for(const change of [b=>b.scenes[0].tokens[0].life=50,b=>b.scenes[0].tokens[0].size=2,b=>b.scenes[0].lights=[{id:'l'}],b=>b.scenes[0].grid.size=80,b=>b.scenes[0].tokens.pop(),b=>b.types.push({id:'new'}),b=>b.activeSceneId=null]){
+  const b=structuredClone(a);b.scenes[0].tokens[0].row=9;change(b);assert.equal(rt.positionChanges(a,b),null);
+ }
+});
