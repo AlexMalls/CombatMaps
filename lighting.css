@@ -65,3 +65,8 @@
 .light-aim-handle::before{content:"";width:14px;height:14px;border:2px solid currentColor;border-radius:50%;background:var(--color-popup);box-shadow:0 0 8px currentColor;pointer-events:none}
 .light-aim-handle:active{cursor:grabbing}
 .light-aim-handle[hidden]{display:none!important}
+
+/* Softness slider on the map: a smaller filled handle and a subtle travel arc. */
+.light-aim-guide .light-softness-track{stroke-opacity:.35;stroke-width:1;stroke-dasharray:2 4}
+.light-softness-handle::before{width:10px;height:10px;background:currentColor;border:2px solid var(--color-popup);box-shadow:0 0 0 1px currentColor,0 0 6px currentColor}
+.light-softness-handle:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
