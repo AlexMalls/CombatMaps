@@ -286,3 +286,58 @@ test('distance setting persists per source and old scenes remain valid',()=>{
  const next=structuredClone(p);next.scenes[0].lights[0].dynamicDistance=true;
  assert.equal(Realtime.merge(p,p,next).scenes[0].lights[0].dynamicDistance,true);
 });
+
+test('shadow height affects projection only: low casts are longer, all light samples unchanged',()=>{
+ const rect={left:185,top:80,width:40,height:40};
+ const p=h=>Lighting.prepare([light({shadowHeight:h,intensity:100,dynamicDistance:false})],48)[0];
+ const low=Lighting.shadowProjection(p(0),rect),mid=Lighting.shadowProjection(p(50),rect),high=Lighting.shadowProjection(p(100),rect);
+ assert.ok(low.length>mid.length&&mid.length>high.length&&high.length>0);
+ assert.ok(low.x>mid.x&&mid.x>high.x&&high.x>205);
+ assert.equal(low.opacity,high.opacity);assert.equal(low.blur,high.blur);
+ assert.deepEqual(Lighting.sample([p(0)],205,100),Lighting.sample([p(100)],205,100));
+ assert.deepEqual(Lighting.tokenLightLayers([p(0)],rect),Lighting.tokenLightLayers([p(100)],rect));
+ const opposite=Lighting.shadowProjection(p(0),{...rect,left:0});
+ assert.ok(opposite.x<20);
+});
+test('shadow opacity follows local light strength, never exceeds its non-black cap, and respects light range/cone',()=>{
+ const rect={left:185,top:80,width:40,height:40};
+ const project=(spec,r=rect)=>Lighting.shadowProjection(Lighting.prepare([spec],48)[0],r);
+ const full=project(light({intensity:100,dynamicDistance:false}));
+ const weak=project(light({intensity:25,dynamicDistance:false}));
+ assert.equal(full.opacity,Lighting.MAX_SHADOW_OPACITY);
+ assert.equal(weak.opacity,full.opacity*.25);
+ assert.ok(project(light({intensity:100})).opacity<full.opacity);
+ assert.equal(project(light({shadowEnabled:false})),null);
+ assert.equal(project(light(),{...rect,left:1000}),null);
+ assert.equal(project(focal({direction:180})),null);
+ assert.ok(project(focal({direction:0})));
+});
+test('dynamic definition softens with distance; manual definition is independent of distance',()=>{
+ const near={left:125,top:80,width:30,height:30},far={...near,left:300};
+ const p=patch=>Lighting.prepare([light({radius:12,...patch})],48)[0];
+ assert.ok(Lighting.shadowProjection(p({}),far).blur>Lighting.shadowProjection(p({}),near).blur);
+ const a=p({shadowDynamicDefinition:false,shadowDefinition:0}),b=p({shadowDynamicDefinition:false,shadowDefinition:100});
+ assert.equal(Lighting.shadowProjection(a,near).blur,Lighting.shadowProjection(a,far).blur);
+ assert.ok(Lighting.shadowProjection(a,near).blur>0);
+ assert.equal(Lighting.shadowProjection(b,near).blur,0);
+ assert.equal(Lighting.shadowProjection(p({shadowDefinition:0}),near).blur,Lighting.shadowProjection(p({shadowDefinition:100}),near).blur);
+});
+test('shadow settings validate and survive project round trip and concurrent merge without modifying legacy sources',()=>{
+ const settings={shadowEnabled:false,shadowHeight:25,shadowDynamicDefinition:false,shadowDefinition:37};
+ const old=light(),next=light(settings);
+ assert.deepEqual(Lighting.validate(old),old);assert.equal(Lighting.castsShadows(old),true);assert.equal(Lighting.hasDynamicDefinition(old),true);
+ assert.deepEqual(Lighting.validate(next),next);
+ for(const invalid of [{shadowEnabled:'true'},{shadowHeight:-1},{shadowHeight:101},{shadowHeight:2.5},{shadowDynamicDefinition:0},{shadowDefinition:101}])assert.throws(()=>Lighting.validate(light(invalid)));
+ const scene={id:'s',name:'Cena',canvas:{width:1920,height:1080},grid:{size:48},backgroundUrl:'',tokens:[],lights:[old]};
+ const base={version:1,types:[],statuses:[],scenes:[scene],maps:[],activeSceneId:'s',settings:{}},updated=structuredClone(base);
+ updated.scenes[0].lights=[next];const saved=Store.validateProject(updated);
+ assert.deepEqual(Store.joinProject(Store.partitionProject(saved)),saved);
+ const other=structuredClone(base);other.scenes[0].lights[0].color='#ff0000';
+ assert.deepEqual(Realtime.merge(base,other,updated).scenes[0].lights[0],{...next,color:'#ff0000'});
+});
+test('shadow raster follows the viewport and is bounded even with huge maps and high DPR',()=>{
+ const view=Lighting.shadowViewport({width:1e9,height:1e9},{width:3840,height:2160},{x:-2000,y:-800},2,3);
+ assert.equal(view.left,1000);assert.equal(view.top,400);assert.ok(view.pixelWidth<=2048&&view.pixelHeight<=2048);
+ assert.ok(view.pixelWidth*view.pixelHeight<=3010000);
+ assert.equal(Lighting.shadowViewport({width:100,height:100},{width:500,height:500},{x:-200,y:-200},1),null);
+});

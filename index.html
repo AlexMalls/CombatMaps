@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=carddrag2">
+  <link rel="stylesheet" href="lighting.css?v=shadows1">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1491,6 +1491,7 @@
       <div id="scene-background-layer" class="scene-background-layer" aria-hidden="true" hidden><img id="active-scene-background" alt="" draggable="false"></div>
 
       <div id="scene-light-overlay" class="scene-light-overlay" aria-hidden="true" hidden></div>
+      <canvas id="scene-shadow-overlay" class="scene-shadow-overlay" aria-hidden="true" hidden></canvas>
       <!-- LAYER 1: GRID — independente do background. -->
       <div id="workspace-grid" class="workspace-grid" data-visible="true" aria-hidden="true"></div>
 
@@ -1962,7 +1963,7 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="lighting.js?v=distance1"></script>
+  <script src="lighting.js?v=shadows1"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js"></script>
   <script type="text/javascript">
@@ -8324,10 +8325,17 @@
         <label class="light-switch-row" for="light-enabled">Iluminação ligada <input id="light-enabled" class="light-switch" type="checkbox" role="switch" checked></label>
         <label class="light-switch-row" for="light-scene">Iluminar cenário <input id="light-scene" class="light-switch" type="checkbox" role="switch"></label>
         <label class="light-switch-row" for="light-distance-dynamic" title="Reduz a força da luz conforme a distância da origem">Distância dinâmica <input id="light-distance-dynamic" class="light-switch" type="checkbox" role="switch" checked></label>
+        <section class="light-shadow-settings" aria-labelledby="light-shadow-title">
+          <h3 id="light-shadow-title">Sombras dinâmicas</h3>
+          <label class="light-switch-row" for="light-shadow-enabled">Projetar sombras <input id="light-shadow-enabled" class="light-switch" type="checkbox" role="switch" checked></label>
+          <fieldset><label for="light-shadow-height" title="Luz baixa: sombra longa. Luz alta: sombra curta.">Altura da luz (%)</label><section class="grid-settings__slider-row"><input id="light-shadow-height" type="range" min="0" max="100" step="1" value="50"><input id="light-shadow-height-number" class="ui-value" type="number" min="0" max="100" step="1" value="50" aria-label="Altura da luz em porcentagem"></section></fieldset>
+          <label class="light-switch-row" for="light-shadow-dynamic" title="Sombras próximas mais nítidas e distantes mais suaves">Delineação dinâmica <input id="light-shadow-dynamic" class="light-switch" type="checkbox" role="switch" checked></label>
+          <fieldset><label for="light-shadow-definition">Delineação da sombra (%)</label><section class="grid-settings__slider-row"><input id="light-shadow-definition" type="range" min="0" max="100" step="1" value="80" disabled><input id="light-shadow-definition-number" class="ui-value" type="number" min="0" max="100" step="1" value="80" aria-label="Delineação da sombra em porcentagem" disabled></section></fieldset>
+        </section>
         <button id="light-remove" class="ui-button light-remove" type="button">Excluir iluminação</button>`;
       tokenStatusLayer.append(lightEditor);
       lightingController=CombatLighting.create({
-        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
+        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),shadowCanvas:document.getElementById("scene-shadow-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
         canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
         getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,
         toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
