@@ -341,3 +341,28 @@ test('shadow raster follows the viewport and is bounded even with huge maps and 
  assert.ok(view.pixelWidth*view.pixelHeight<=3010000);
  assert.equal(Lighting.shadowViewport({width:100,height:100},{width:500,height:500},{x:-200,y:-200},1),null);
 });
+
+test('every formation shadow pivots on its own ground contact at every light height and angle',()=>{
+ const contacts=Lighting.formationContacts('https://raw.githubusercontent.com/AlexMalls/CombatMaps/main/Midia/Storage/Tokens/Soldados%2001%20PNG.png');
+ assert.equal(contacts.length,22);
+ const fit={left:100,top:100,width:180,height:180};
+ for(const [x,y] of [[20,10],[450,100],[100,450],[0,230]]){
+  const lightAt=h=>Lighting.prepare([light({x,y,radius:30,intensity:100,dynamicDistance:false,shadowHeight:h})],48)[0];
+  for(const c of contacts){
+   const part={...c,referenceHeight:1,left:Math.max(0,c.hx-.12),right:Math.min(1,c.hx+.12),top:Math.max(0,c.hy-.08),bottom:Math.min(1,c.fy+.025)};
+   const l=lightAt(0),h=lightAt(100),long=Lighting.projectShadowPart(Lighting.shadowProjection(l,fit),l,fit,part),short=Lighting.projectShadowPart(Lighting.shadowProjection(h,fit),h,fit,part);
+   assert.equal(long.ax,fit.left+c.fx*fit.width);assert.equal(long.ay,fit.top+c.fy*fit.height);
+   assert.equal(long.ax,short.ax);assert.equal(long.ay,short.ay);
+   assert.equal(long.a,short.a);assert.equal(long.b,short.b);assert.ok(long.length>short.length);
+   assert.equal(long.y0+long.height,0); // nothing below the foot plane can stretch backwards
+  }
+ }
+});
+test('transparent margins and separated figures use independent opaque foot contacts',()=>{
+ const w=48,h=48,data=new Uint8ClampedArray(w*h*4);
+ for(const [x0,y0,x1,y1] of [[5,5,15,24],[29,10,39,39]])for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)data[(y*w+x)*4+3]=255;
+ const contacts=Lighting.alphaContacts(data,w,h);assert.equal(contacts.length,2);
+ for(const c of contacts){const x=Math.floor(c.fx*w),y=Math.floor(c.fy*h);assert.equal(data[(y*w+x)*4+3],255);}
+ assert.notEqual(contacts[0].fy,contacts[1].fy);
+ assert.ok(contacts.every(c=>c.fy<.85&&c.fy>c.hy));
+});

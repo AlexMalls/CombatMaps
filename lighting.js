@@ -50,13 +50,64 @@ function shadowProjection(l,rect){
  const length=Math.min(size*(.07+4.5*(1-height)**2),distance*(.07+1.8*(1-height)**2),Math.max(0,l.reach-distance)+size/2);
  const definition=hasDynamicDefinition(l)?1-.9*clamp(distance/l.reach,0,1):clamp((l.shadowDefinition??DEFAULT_SHADOW_DEFINITION)/100,0,1);
  const blur=size*.20*(1-definition)**1.5;
- const half=(Math.abs(u)*rect.width+Math.abs(v)*rect.height)/2,stretch=length/(2*half);
- // Stretch along the away-from-light axis without rotating the sprite.
- const a=1+stretch*u*u,b=stretch*u*v,c=b,d=1+stretch*v*v;
- const x=cx+u*length/2,y=cy+v*length/2;
- const hw=(Math.abs(a)*rect.width+Math.abs(c)*rect.height)/2,hh=(Math.abs(b)*rect.width+Math.abs(d)*rect.height)/2,pad=blur*3+2;
- return {x,y,a,b,c,d,length,blur,opacity,left:x-hw-pad,top:y-hh-pad,right:x+hw+pad,bottom:y+hh+pad};
+ const anchorX=cx,anchorY=rect.top+rect.height;
+ return {x:anchorX+u*length,y:anchorY+v*length,anchorX,anchorY,u,v,length,blur,opacity};
 }
+// The supplied soldiers artwork contains a formation rather than one upright
+// figure. These normalized head/ground contacts follow the original artwork;
+// each visible figure gets its own fixed pivot, even when their alpha overlaps.
+const SOLDIER_CONTACTS=[
+ [44,137,64,239],[132,98,130,180],[225,118,235,216],[304,83,307,204],
+ [403,117,391,225],[475,112,479,190],[549,130,558,222],
+ [47,278,45,362],[115,207,113,296],[197,219,204,321],[279,225,278,315],
+ [335,253,333,408],[427,228,444,330],[514,213,536,308],
+ [138,324,126,414],[242,333,226,437],[505,332,505,427],[45,388,50,494],
+ [154,444,164,575],[280,456,270,580],[382,401,389,587],[554,432,568,573]
+].map(([hx,hy,fx,fy])=>({hx:hx/600,hy:hy/599,fx:fx/600,fy:fy/599}));
+function formationContacts(src){
+ if(typeof src!=='string')return null;
+ let path=src.split(/[?#]/)[0];try{path=decodeURIComponent(path);}catch{}
+ return /(?:^|\/)Soldados 01 PNG\.png$/i.test(path)?SOLDIER_CONTACTS:null;
+}
+function pointSegmentDistance(x,y,c){
+ const dx=c.fx-c.hx,dy=c.fy-c.hy,t=clamp(((x-c.hx)*dx+(y-c.hy)*dy)/(dx*dx+dy*dy||1),0,1);
+ return (x-c.hx-t*dx)**2+(y-c.hy-t*dy)**2;
+}
+// Extract separate alpha components for arbitrary readable artwork. The pivot
+// is an actual opaque pixel on the lower contour, not the transparent box.
+function alphaContacts(data,w,h){
+ const seen=new Uint8Array(w*h),queue=new Int32Array(w*h),components=[];
+ for(let seed=0;seed<w*h;seed++){
+  if(seen[seed]||data[seed*4+3]<96)continue;
+  let head=0,tail=1,left=w,right=0,top=h,bottom=0,sx=0;queue[0]=seed;seen[seed]=1;
+  while(head<tail){
+   const i=queue[head++],x=i%w,y=Math.floor(i/w);left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);sx+=x;
+   for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){
+    const j=yy*w+xx;if(!seen[j]&&data[j*4+3]>=96){seen[j]=1;queue[tail++]=j;}
+   }
+  }
+  if(tail<Math.max(5,w*h*.0015))continue;
+  let foot=queue[0],score=Infinity;const mean=sx/tail,band=Math.max(1,(bottom-top)*.05);
+  for(let j=0;j<tail;j++){const i=queue[j],x=i%w,y=Math.floor(i/w);if(y<bottom-band)continue;const d=(x-mean)**2+(bottom-y)**2*4;if(d<score){score=d;foot=i;}}
+  components.push({hx:(mean+.5)/w,hy:(top+.5)/h,fx:(foot%w+.5)/w,fy:(Math.floor(foot/w)+.5)/h,area:tail,left,right,top,bottom});
+ }
+ components.sort((a,b)=>b.area-a.area);return components.filter(c=>c.area>=components[0]?.area*.035).slice(0,64);
+}
+// Project relative to the ground contact, never relative to the sprite center.
+// The screen-up axis becomes the cast direction. The perpendicular width is
+// independent of light height; only the longitudinal axis changes.
+function projectShadowPart(p,l,fit,part){
+ const ax=fit.left+part.fx*fit.width,ay=fit.top+part.fy*fit.height,dx=ax-l.x,dy=ay-l.y,distance=Math.hypot(dx,dy);
+ const u=distance>1e-6?dx/distance:p.u,v=distance>1e-6?dy/distance:p.v;
+ const bodyHeight=Math.max(fit.height*.04,(part.fy-part.hy)*fit.height);
+ const reference=part.referenceHeight||1;
+ const length=p.length*clamp((part.fy-part.hy)/reference,.08,1.6)+bodyHeight*.12;
+ const stretch=length/bodyHeight,a=v,b=-u,c=-u*stretch,d=-v*stretch;
+ const x0=(part.left-part.fx)*fit.width,y0=(part.top-part.fy)*fit.height,x1=(part.right-part.fx)*fit.width,y1=Math.min(0,(part.bottom-part.fy)*fit.height);
+ const corners=[[x0,y0],[x1,y0],[x0,y1],[x1,y1]].map(([x,y])=>[ax+a*x+c*y,ay+b*x+d*y]);
+ return {ax,ay,a,b,c,d,x0,y0,width:x1-x0,height:y1-y0,length,left:Math.min(...corners.map(c=>c[0])),top:Math.min(...corners.map(c=>c[1])),right:Math.max(...corners.map(c=>c[0])),bottom:Math.max(...corners.map(c=>c[1]))};
+}
+
 function shadowViewport(world,bounds,camera,scale,pixelRatio=1,quality=1){
  if(!(scale>0&&bounds.width>0&&bounds.height>0))return null;
  const left=Math.max(0,Math.floor(-camera.x/scale)),top=Math.max(0,Math.floor(-camera.y/scale));
@@ -74,23 +125,58 @@ function containedImageRect(rect,image){
 // darken operation. Per pixel min(gray_a,gray_b) == max(shadow opacity).
 // Do NOT blend transparent black stamps directly: that accumulates opacity.
 // No pixel reads, so remote/cloud image assets remain usable without CORS.
-function createShadowRenderer(canvas){
- const context=canvas.getContext('2d',{alpha:true}),stamp=document.createElement('canvas'),scratch=stamp.getContext('2d'),coverage=document.createElement('canvas'),coverageContext=coverage.getContext('2d'),sprites=new Map();
+function createShadowRenderer(canvas,onChange=()=>{}){
+ const context=canvas.getContext('2d',{alpha:true}),stamp=document.createElement('canvas'),scratch=stamp.getContext('2d'),coverage=document.createElement('canvas'),coverageContext=coverage.getContext('2d'),cast=document.createElement('canvas'),castContext=cast.getContext('2d'),sprites=new Map();
  let renderedKey='';
  function clear(){renderedKey='';canvas.hidden=true;}
- function silhouette(image){
-  const src=image.currentSrc||image.src;if(!image.complete||!image.naturalWidth||!image.naturalHeight)return null;
-  const key=JSON.stringify([src,image.naturalWidth,image.naturalHeight]);
-  if(sprites.has(key)){const value=sprites.get(key);sprites.delete(key);sprites.set(key,value);return value;}
+ function buildMask(image){
   const mask=document.createElement('canvas'),ratio=Math.min(1,256/Math.max(image.naturalWidth,image.naturalHeight));
   mask.width=Math.max(1,Math.round(image.naturalWidth*ratio));mask.height=Math.max(1,Math.round(image.naturalHeight*ratio));
   const ctx=mask.getContext('2d');if(!ctx)return null;
   try{ctx.drawImage(image,0,0,mask.width,mask.height);}catch{return null;}
   ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000';ctx.fillRect(0,0,mask.width,mask.height);
-  sprites.set(key,mask);if(sprites.size>96)sprites.delete(sprites.keys().next().value);return mask;
+  return mask;
+ }
+ function partsFor(mask,contacts){
+  const w=mask.width,h=mask.height;
+  if(!contacts?.length)contacts=[{hx:.5,hy:0,fx:.5,fy:1}];
+  if(contacts.length===1){const c=contacts[0];return [{...c,referenceHeight:Math.max(.04,c.fy-c.hy),left:0,top:0,right:1,bottom:1,mask}];}
+  // Partition the original alpha into the nearest body axis. This works even
+  // for overlapping figures and for a tainted (cross-origin) source canvas.
+  const groups=contacts.map(c=>({...c,left:w,top:h,right:0,bottom:0})),labels=new Uint8Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   let best=Infinity,index=0;
+   for(let i=0;i<groups.length;i++){const v=pointSegmentDistance((x+.5)/w,(y+.5)/h,groups[i]);if(v<best){best=v;index=i;}}
+   labels[y*w+x]=index;const g=groups[index];g.left=Math.min(g.left,x);g.top=Math.min(g.top,y);g.right=Math.max(g.right,x+1);g.bottom=Math.max(g.bottom,y+1);
+  }
+  // Individual figures retain physical scale relative to the full formation.
+  const referenceHeight=1;
+  return groups.map((g,i)=>{
+   g.bottom=Math.min(g.bottom,Math.ceil(g.fy*h));
+   const width=g.right-g.left,height=g.bottom-g.top;if(width<=0||height<=0)return null;
+   const part=document.createElement('canvas');part.width=width;part.height=height;const ctx=part.getContext('2d'),pixels=ctx.createImageData(width,height);
+   for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(labels[(y+g.top)*w+x+g.left]===i)pixels.data[(y*width+x)*4+3]=255;
+   ctx.putImageData(pixels,0,0);ctx.globalCompositeOperation='destination-in';ctx.drawImage(mask,-g.left,-g.top);
+   return {fx:g.fx,fy:g.fy,hx:g.hx,hy:g.hy,referenceHeight,left:g.left/w,top:g.top/h,right:g.right/w,bottom:g.bottom/h,mask:part};
+  }).filter(Boolean);
+ }
+ function contactsFor(mask){try{return alphaContacts(mask.getContext('2d').getImageData(0,0,mask.width,mask.height).data,mask.width,mask.height);}catch{return null;}}
+ function silhouette(image){
+  const src=image.currentSrc||image.src;if(!image.complete||!image.naturalWidth||!image.naturalHeight)return null;
+  const key=JSON.stringify([src,image.naturalWidth,image.naturalHeight]);
+  if(sprites.has(key)){const value=sprites.get(key);sprites.delete(key);sprites.set(key,value);return value;}
+  const mask=buildMask(image);if(!mask)return null;
+  const known=formationContacts(src),contacts=known||contactsFor(mask),value={mask,parts:partsFor(mask,contacts)};
+  sprites.set(key,value);if(sprites.size>96)sprites.delete(sprites.keys().next().value);
+  // A displayed CDN image may not have been CORS-loaded. Do not change the
+  // visible token: request one anonymous copy solely to infer alpha contacts.
+  if(!known&&!contacts&&typeof src==='string'&&typeof root.Image==='function'){
+   const copy=new root.Image();copy.crossOrigin='anonymous';copy.onload=()=>{if(sprites.get(key)!==value)return;const clean=buildMask(copy),points=clean&&contactsFor(clean);if(points?.length){value.parts=partsFor(clean,points);renderedKey='';onChange();}};copy.src=src;
+  }
+  return value;
  }
  function render(lights,tokens,view,lightingKey){
-  if(!context||!scratch||!coverageContext||!view||!lights.length||!tokens.length){clear();return;}
+  if(!context||!scratch||!coverageContext||!castContext||!view||!lights.length||!tokens.length){clear();return;}
   const {left,top,ratio,pixelWidth:W,pixelHeight:H}=view;
   const key=JSON.stringify([lightingKey,view,tokens.map(({rect,image})=>[rect,image?.currentSrc||image?.src,image?.complete,image?.naturalWidth,image?.naturalHeight])]);
   if(key===renderedKey)return;renderedKey=key;
@@ -105,19 +191,31 @@ function createShadowRenderer(canvas){
    const fit=containedImageRect(rect,image);preparedTokens.push({image,fit});
    for(const l of lights){
     const p=shadowProjection(l,fit);if(!p)continue;
+    const sprite=silhouette(image);if(!sprite)continue;
+    const projections=sprite.parts.map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
+    p.left=Math.min(...projections.map(q=>q.left))-pad;p.top=Math.min(...projections.map(q=>q.top))-pad;
+    p.right=Math.max(...projections.map(q=>q.right))+pad;p.bottom=Math.max(...projections.map(q=>q.bottom))+pad;
     const x0=Math.max(0,Math.floor((p.left-left)*ratio)),y0=Math.max(0,Math.floor((p.top-top)*ratio)),x1=Math.min(W,Math.ceil((p.right-left)*ratio)),y1=Math.min(H,Math.ceil((p.bottom-top)*ratio)),w=x1-x0,h=y1-y0;
     if(w<=0||h<=0)continue;
-    const mask=silhouette(image);if(!mask)continue;
     if(stamp.width<w)stamp.width=Math.min(W,Math.max(w,stamp.width*2));
     if(stamp.height<h)stamp.height=Math.min(H,Math.max(h,stamp.height*2));
+    if(cast.width<w)cast.width=Math.min(W,Math.max(w,cast.width*2));
+    if(cast.height<h)cast.height=Math.min(H,Math.max(h,cast.height*2));
+    // Union the full-strength silhouettes before applying opacity or blur.
+    // Contact points stay fixed and overlapping figures never stack darkness.
+    castContext.setTransform(1,0,0,1,0,0);castContext.clearRect(0,0,w,h);
+    for(const q of projections){
+     const tx=(q.ax-left)*ratio-x0,ty=(q.ay-top)*ratio-y0;
+     castContext.setTransform(ratio*q.a,ratio*q.b,ratio*q.c,ratio*q.d,tx,ty);
+     if(q.width>0&&q.height>0){const part=q.part,sourceHeight=part.mask.height*q.height/((part.bottom-part.top)*fit.height);castContext.drawImage(part.mask,0,0,part.mask.width,sourceHeight,q.x0,q.y0,q.width,q.height);}
+    }
+    castContext.setTransform(1,0,0,1,0,0);
     scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='source-over';scratch.globalAlpha=1;scratch.clearRect(0,0,w,h);
     scratch.save();scratch.globalAlpha=p.opacity;
-    const tx=(p.x-left)*ratio-x0,ty=(p.y-top)*ratio-y0;
     const useFilter='filter' in scratch,blur=p.blur*ratio;
     if(useFilter)scratch.filter=blur>.15?'blur('+blur+'px)':'none';
     else if(blur>.15){scratch.shadowColor='#000';scratch.shadowBlur=blur*2;scratch.shadowOffsetX=stamp.width*3;}
-    scratch.setTransform(ratio*p.a,ratio*p.b,ratio*p.c,ratio*p.d,tx-(useFilter||blur<=.15?0:stamp.width*3),ty);
-    scratch.drawImage(mask,-fit.width/2,-fit.height/2,fit.width,fit.height);scratch.restore();
+    scratch.drawImage(cast,0,0,w,h,useFilter||blur<=.15?0:-stamp.width*3,0,w,h);scratch.restore();
     // Respect range and cone feathering, even when the projected silhouette
     // extends beyond its caster or touches the perimeter of the light.
     scratch.setTransform(ratio,0,0,ratio,-left*ratio-x0,-top*ratio-y0);
@@ -157,7 +255,7 @@ function createShadowRenderer(canvas){
    context.setTransform(ratio,0,0,ratio,-left*ratio,-top*ratio);
    for(const {image,fit} of preparedTokens){
     if(fit.left+fit.width<left||fit.top+fit.height<top||fit.left>left+view.width||fit.top>top+view.height)continue;
-    const mask=silhouette(image);if(mask)context.drawImage(mask,fit.left,fit.top,fit.width,fit.height);
+    const sprite=silhouette(image);if(sprite)context.drawImage(sprite.mask,fit.left,fit.top,fit.width,fit.height);
    }
   }
   context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';canvas.hidden=!drawn;
@@ -297,7 +395,7 @@ function editorLinkEndpoints(anchor,position,width,height,markerRadius=18){
 }
 function create(o){
  const {dock,tool,list,palette,focalPalette,editor,markers,background,workspace,viewport}=o;
- const shadowRenderer=o.shadowCanvas?createShadowRenderer(o.shadowCanvas):null;
+ const shadowRenderer=o.shadowCanvas?createShadowRenderer(o.shadowCanvas,schedule):null;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  const shadowEnabled=by('light-shadow-enabled'),shadowHeight=by('light-shadow-height'),shadowHeightNumber=by('light-shadow-height-number'),shadowDynamic=by('light-shadow-dynamic'),shadowDefinition=by('light-shadow-definition'),shadowDefinitionNumber=by('light-shadow-definition-number');
  function syncShadowFields(l){
@@ -526,5 +624,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={shadowProjection,shadowViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

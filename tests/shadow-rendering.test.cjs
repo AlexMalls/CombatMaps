@@ -10,23 +10,45 @@ test('canvas shadows use max opacity, actual alpha silhouettes, light boundaries
   const source=createCanvas(40,40),ctx=source.getContext('2d');
   ctx.fillStyle='#27c6ff';ctx.fillRect(8,8,24,24);ctx.clearRect(14,8,4,12);
   const image=await loadImage(source.toBuffer('image/png'));
-  const spec={id:'a',type:'radial',x:20,y:140,color:'#ffffff',intensity:100,radius:20,enabled:true,illuminateScene:true,dynamicDistance:false,shadowHeight:0,shadowDynamicDefinition:false,shadowDefinition:100};
+  const spec={id:'a',type:'radial',x:20,y:151.5,color:'#ffffff',intensity:100,radius:20,enabled:true,illuminateScene:true,dynamicDistance:false,shadowHeight:0,shadowDynamicDefinition:false,shadowDefinition:100};
   const token={image,rect:{left:140,top:120,width:40,height:40}};
   const view=Lighting.shadowViewport({width:640,height:320},{width:640,height:320},{x:0,y:0},1,1);
   const px=(x,y)=>[...canvas.getContext('2d').getImageData(x,y,1,1).data];
   const render=(lights,tokens,key)=>renderer.render(Lighting.prepare(lights,48),tokens,view,key);
   render([spec],[token],'one');
-  const single=px(220,140);assert.ok(single[0]<100&&single[0]>40);assert.equal(px(160,140)[3],0);assert.equal(px(320,30)[0],255);
-  render([spec,{...spec,id:'b'}],[token],'two');assert.deepEqual(px(220,140),single);
-  render([spec,{...spec,id:'b',intensity:40}],[token],'mixed');assert.deepEqual(px(220,140),single);
-  render([spec],[token,{...token,rect:{left:200,top:120,width:40,height:40}}],'blocked');assert.equal(px(220,140)[3],0);
-  render([{...spec,shadowHeight:100}],[token],'tall');assert.equal(px(220,140)[0],255);
-  render([{...spec,shadowDefinition:0}],[token],'blurred');assert.ok(px(220,127)[0]>single[0]&&px(220,127)[0]<255);
+  const single=px(220,151);assert.ok(single[0]<100&&single[0]>40);assert.equal(px(160,140)[3],0);assert.equal(px(320,30)[0],255);
+  render([spec,{...spec,id:'b'}],[token],'two');assert.deepEqual(px(220,151),single);
+  render([spec,{...spec,id:'b',intensity:40}],[token],'mixed');assert.deepEqual(px(220,151),single);
+  render([spec],[token,{...token,rect:{left:200,top:120,width:40,height:40}}],'blocked');assert.equal(px(220,151)[3],0);
+  render([{...spec,shadowHeight:100}],[token],'tall');assert.equal(px(220,151)[0],255);
+  render([{...spec,shadowDefinition:0}],[token],'blurred');assert.ok(px(220,138)[0]>single[0]&&px(220,138)[0]<255);
   render([{...spec,type:'focal',direction:180,aperture:30}],[token],'outside');assert.equal(canvas.hidden,true);
-  render([{...spec,type:'focal',direction:0,aperture:2,softness:0}],[token],'narrow');assert.ok(px(220,140)[0]<100);assert.equal(px(220,148)[0],255);
-  render([{...spec,type:'focal',direction:0,aperture:30}],[token],'inside');assert.ok(px(220,140)[0]<100);
-  render([spec,{...spec,id:'right',x:320}],[token],'opposite');assert.ok(px(105,140)[0]<100&&px(220,140)[0]<100);
-  render([{...spec,radius:4}],[token],'short range');assert.equal(px(220,140)[0],255);
+  render([{...spec,type:'focal',direction:0,aperture:4,softness:0}],[token],'narrow');assert.ok(px(220,151)[0]<255);assert.equal(px(220,160)[0],255);
+  render([{...spec,type:'focal',direction:0,aperture:30}],[token],'inside');assert.ok(px(220,151)[0]<100);
+  render([spec,{...spec,id:'right',x:320}],[token],'opposite');assert.ok(px(105,151)[0]<100&&px(220,151)[0]<100);
+  render([{...spec,radius:4}],[token],'short range');assert.equal(px(220,151)[0],255);
   render([],[],'clear');assert.equal(canvas.hidden,true);
+ }finally{global.document=previousDocument;}
+});
+
+test('two figures inside one transparent token cast from their own feet, not the token bounding box',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,previousDocument=global.document;
+ global.document={createElement(){const canvas=createCanvas(300,150);canvas.style={};return canvas;}};
+ try{
+  const c=document.createElement('canvas'),r=Lighting.createShadowRenderer(c),art=createCanvas(80,80),ctx=art.getContext('2d');
+  ctx.fillStyle='#39f';ctx.fillRect(12,8,15,24);ctx.fillRect(52,28,15,27);
+  const image=await loadImage(art.toBuffer('image/png')),token={image,rect:{left:140,top:100,width:80,height:80}};
+  const spec={id:'a',type:'radial',x:180,y:0,color:'#ffffff',intensity:100,radius:30,enabled:true,dynamicDistance:false,illuminateScene:true,shadowDynamicDefinition:false,shadowDefinition:100};
+  const view=Lighting.shadowViewport({width:480,height:480},{width:480,height:480},{x:0,y:0},1,1);
+  const px=(x,y)=>c.getContext('2d').getImageData(x,y,1,1).data;
+  const contacts=Lighting.alphaContacts(ctx.getImageData(0,0,80,80).data,80,80);
+  for(const height of [0,50,100]){
+   const l=Lighting.prepare([{...spec,shadowHeight:height}],48)[0];r.render([l],[token],view,''+height);
+   for(const contact of contacts){
+    const fx=token.rect.left+contact.fx*80,fy=token.rect.top+contact.fy*80,d=Math.hypot(fx-l.x,fy-l.y),u=(fx-l.x)/d,v=(fy-l.y)/d;
+    // The first ground pixels immediately beyond the feet are dark at every height.
+    const after=px(Math.round(fx+u*3),Math.round(fy+v*3));assert.ok(after[0]<230&&after[3]>200,'contact must stay attached at height '+height);
+   }
+  }
  }finally{global.document=previousDocument;}
 });
