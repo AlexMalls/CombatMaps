@@ -1466,6 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
+  <link rel="stylesheet" href="lighting.css?v=radial1">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1489,6 +1490,7 @@
       <div id="default-universe-layer" class="background-layer" aria-hidden="true"></div>
       <div id="scene-background-layer" class="scene-background-layer" aria-hidden="true" hidden><img id="active-scene-background" alt="" draggable="false"></div>
 
+      <div id="scene-light-overlay" class="scene-light-overlay" aria-hidden="true" hidden></div>
       <!-- LAYER 1: GRID — independente do background. -->
       <div id="workspace-grid" class="workspace-grid" data-visible="true" aria-hidden="true"></div>
 
@@ -1568,6 +1570,7 @@
         <button class="ui-tool" type="button" data-highlight-shape="cone" aria-label="Cone" title="Cone (se já selecionado, voltar ao traço livre)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 4-16 12 12Z"/></svg></button>
       </div>
       <button class="ui-tool" type="button" data-tool="command" aria-label="Barra de comando" aria-controls="command-bar" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 9v11M11 13h7M11 17h5"/></svg></button>
+      <button id="lighting-tool" class="ui-tool" type="button" aria-label="Iluminação" aria-controls="lighting-dock" aria-expanded="false" aria-pressed="false" data-master-only hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6m-5 3h4M8 15c0-2-4-3-4-7a8 8 0 0 1 16 0c0 4-4 5-4 7v1H8z"/><path d="M12 4v4m-2-2h4"/></svg></button>
       <button class="ui-tool" type="button" data-tool="heart" aria-label="Mostrar dano nos tokens" aria-pressed="true">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M12 21 3.4 12.6C-2 7.2 5.4.3 10.5 5.2L12 6.7l1.5-1.5C18.6.3 26 7.2 20.6 12.6Z"/>
@@ -1797,6 +1800,11 @@
   </dialog>
 
       <p id="command-message" class="sr-only" role="status" aria-live="polite"></p>
+      <section id="lighting-dock" class="lighting-dock" data-open="false" aria-label="Ferramentas de iluminação" inert>
+        <h2>Iluminação</h2>
+        <section class="lighting-dock__tools" aria-label="Tipos de iluminação"><button id="light-radial" class="lighting-dock__item" type="button" title="Clique para criar no centro ou arraste para o mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6m-5 3h4M8 15c0-2-4-3-4-7a8 8 0 0 1 16 0c0 4-4 5-4 7v1H8z"/><path d="M12 4v4m-2-2h4"/></svg><span>Radial</span></button></section>
+        <h3>Iluminações da cena</h3><section id="lighting-list" class="lighting-dock__list" aria-label="Iluminações da cena atual"></section>
+      </section>
       <section id="token-dock" class="token-dock" data-open="false" aria-label="Modelos de token para adicionar ao mapa" inert>
         <div id="token-dock-list" class="token-dock__list"></div>
       </section>
@@ -1954,7 +1962,8 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="project-store.js"></script>
+  <script src="lighting.js?v=radial1"></script>
+  <script src="project-store.js?v=radial1"></script>
   <script src="realtime-project.js"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
@@ -2184,6 +2193,7 @@
       let tokenStatusFrame = 0;
       let tokenStatusDrag = null;
       let commandBar = null;
+      let lightingController = null;
       let statusLongClickToken = null;
       let statusLongClickUntil = 0;
 
@@ -2677,6 +2687,7 @@
       }
 
       function setTokenDockOpen(open, { restoreFocus = false } = {}) {
+        if(typeof lightingController!=="undefined"&&lightingController&&!lightingController.applyingDock){lightingController.requestDock("tokens",open,{restoreFocus});return;}
         state.tokenDockOpen = isMasterMode() && Boolean(open);
         if (state.tokenDockOpen) setSceneDockOpen(false);
         if (!state.tokenDockOpen) {
@@ -2840,7 +2851,7 @@
         const col = Math.floor((local.x - origin.x) / state.size), row = Math.floor((local.y - origin.y) / state.size);
         session.targets = getTokenPasteTargets(session.snapshots, col, row);
         const hit = document.elementFromPoint(clientX, clientY);
-        session.valid = local.insideViewport && Boolean(hit && cameraViewport.contains(hit) && !hit.closest('.corner-settings, .token-dock, .token-status, .command-bar, dialog')) && session.targets.every(canPlaceTokenFootprint);
+        session.valid = local.insideViewport && Boolean(hit && cameraViewport.contains(hit) && !hit.closest('.corner-settings, .token-dock, .lighting-dock, .token-status, .command-bar, dialog')) && session.targets.every(canPlaceTokenFootprint);
         const rect = cameraViewport.getBoundingClientRect();
         session.targets.forEach((cell, index) => {
           const pixels = cell.size * state.size * getCameraScale();
@@ -2915,7 +2926,7 @@
           event.preventDefault(); event.stopImmediatePropagation(); cancelTokenPaste(); return;
         }
         if (event.type !== "pointerdown") return;
-        if (event.pointerType !== "mouse" || !cameraViewport.contains(event.target) || event.target.closest('.corner-settings, .token-dock, .token-status, .command-bar, dialog')) {
+        if (event.pointerType !== "mouse" || !cameraViewport.contains(event.target) || event.target.closest('.corner-settings, .token-dock, .lighting-dock, .token-status, .command-bar, dialog')) {
           cancelTokenPaste(); return;
         }
         event.preventDefault(); event.stopImmediatePropagation(); tokenPasteRelease = event.pointerId;
@@ -2937,7 +2948,7 @@
 
       function getDockDropAtClient(typeId, clientX, clientY) {
         const hit = document.elementFromPoint(clientX, clientY);
-        if (!hit || !cameraViewport.contains(hit) || hit.closest(".corner-settings, .token-dock, .token-status, .token-action-menu, dialog")) return null;
+        if (!hit || !cameraViewport.contains(hit) || hit.closest(".corner-settings, .token-dock, .lighting-dock, .token-status, .token-action-menu, dialog")) return null;
         return getTokenDropCell(typeId, clientX, clientY);
       }
 
@@ -3341,6 +3352,7 @@
       }
 
       function setSceneDockOpen(open, { restoreFocus = false } = {}) {
+        if(open&&typeof lightingController!=="undefined")lightingController?.requestDock("lights",false);
         state.sceneDockOpen = isMasterMode() && Boolean(open);
         if (state.sceneDockOpen) setTokenDockOpen(false);
         if (!state.sceneDockOpen && (restoreFocus || sceneDock.contains(document.activeElement))) masterScenesButton.focus({ preventScroll: true });
@@ -3820,6 +3832,7 @@
           if (masterMenu.contains(document.activeElement)) masterModeCheckbox.focus({ preventScroll: true });
         }
         syncMasterMenuUI();
+        if(typeof lightingController!=="undefined")lightingController?.setRole();
       }
 
       function syncMasterMenuUI() {
@@ -3904,7 +3917,7 @@
         // Tab e os controles de canto continuam permitindo sair da ferramenta.
         if (event.type === "keydown" && event.key === "Tab") return false;
         const target = event.target;
-        if (target instanceof Element && target.closest(".corner-settings, .token-dock, dialog")) return false;
+        if (target instanceof Element && target.closest(".corner-settings, .token-dock, .lighting-dock, dialog")) return false;
         if (workspaceCard.contains(target)) return true;
         return event.type === "keydown" && (event.key === "Escape" ||
           ((event.ctrlKey || event.metaKey) && ["z", "y"].includes(event.key.toLowerCase())));
@@ -4309,7 +4322,7 @@
 
       masterTrigger.addEventListener("click", () => setMasterMenuOpen(!state.masterMenuOpen));
       masterFilesButton.addEventListener("click", openAssetExplorer);
-      masterTokenButton.addEventListener("click", () => setTokenDockOpen(!state.tokenDockOpen));
+      masterTokenButton.addEventListener("click", () => setTokenDockOpen(!(lightingController?.requested("tokens")??state.tokenDockOpen)));
       masterScenesButton.addEventListener("click", () => setSceneDockOpen(!state.sceneDockOpen));
       renderTokenDock();
       document.getElementById("token-template-choose").addEventListener("click", () => chooseCloudImage("token"));
@@ -4638,6 +4651,7 @@
         cameraTransformFrame = 0;
         grid.style.setProperty("--grid-stroke", `${1 / getCameraScale()}px`);
         cameraStage.style.transform = `translate(${state.cameraX}px, ${state.cameraY}px) scale(${getCameraScale()})`;
+        if(typeof lightingController!=="undefined")lightingController?.schedule();
         scheduleTokenStatusPositions();
         renderMovementGuides();
       }
@@ -5031,6 +5045,7 @@
 
         // Só libera a pintura depois de left/top/width/height e da escala nativa estarem definidos.
         token.dataset.positioned = "true";
+        if(typeof lightingController!=="undefined")lightingController?.schedule();
       }
 
       function sortTokensLeftToRight(tokenList) {
@@ -5325,6 +5340,7 @@
       }
 
       function updateAllTokens() {
+        if(typeof lightingController!=="undefined")lightingController?.refresh();
         if (typeof commandBar !== "undefined") commandBar?.refresh();
         tokens.forEach(updateTokenGeometry);
         updateTokenSelectionNumbers();
@@ -7563,7 +7579,7 @@
         if (!tokenActionMenu.hidden && !tokenActionMenu.contains(event.target)) closeTokenActionMenu();
       });
       document.addEventListener("contextmenu", event => {
-        if (event.target.closest?.(".asset-explorer, .scene-editor, .token-dock")) return;
+        if (event.target.closest?.(".asset-explorer, .scene-editor, .token-dock, .lighting-dock")) return;
         if (performance.now() < suppressContextMenuUntil) {
           event.preventDefault();
           event.stopPropagation();
@@ -7714,7 +7730,7 @@
         const saveToken = token => { const info = getTokenInfo(token); return info ? { id: info.id, typeId: info.typeId, ...getTokenGridState(token), life: info.life, maxLife: info.maxLife, status: info.status } : null; };
         const saveScene = scene => {
           const { id, name, canvas, grid, backgroundUrl, fileName, fileSize, imageRect } = scene;
-          return { id, name, canvas, grid: scene.id === activeSceneId ? getSceneGridSettings() : grid, backgroundUrl: cloudImagePath(backgroundUrl), fileName, fileSize, imageRect, tokens: (scene.id === activeSceneId ? tokens : scene.workspaceTokens || []).map(saveToken).filter(Boolean) };
+          return { id, name, canvas, grid: scene.id === activeSceneId ? getSceneGridSettings() : grid, backgroundUrl: cloudImagePath(backgroundUrl), fileName, fileSize, imageRect, ...(scene.lights?.length ? {lights:scene.lights.map(l=>({...l}))} : {}), tokens: (scene.id === activeSceneId ? tokens : scene.workspaceTokens || []).map(saveToken).filter(Boolean) };
         };
         const settings = {};
         ["visible", "absolute", "distance", "opacity", "size", "cameraZoom", "touchMode", "masterMode", "debugEnabled", "blockSensitivity"].forEach(key => settings[key] = state[key]);
@@ -7844,7 +7860,7 @@
             const panel = tokenStatusPanels.get(value.id); if (panel) panel.status.textContent = value.status;
             return token;
           });
-          return Object.assign(existing || {}, metadata, { backgroundUrl: cloudImageUrl(saved.backgroundUrl), workspaceTokens });
+          return Object.assign(existing || {}, metadata, { lights:saved.lights||[], backgroundUrl: cloudImageUrl(saved.backgroundUrl), workspaceTokens });
         }
         const nextScenes = incoming.scenes.map(scene => updateScene(scene, scenes.find(current => current.id === scene.id)));
         const nextMaps = incoming.maps.map(scene => updateScene(scene, maps.find(current => current.id === scene.id)));
@@ -8295,8 +8311,28 @@
       document.addEventListener("pointerdown", () => { persistencePointerDown = true; }, true);
       ["pointerup", "pointercancel"].forEach(type => document.addEventListener(type, () => { persistencePointerDown = false; }, true));
       window.addEventListener("blur", () => { persistencePointerDown = false; });
-      const bridge = { prepareImport: prepareImportedProject, startDemonstrations: startSharedDemonstrations, snapshot: snapshotProject, restore: restoreProject, update: applyRealtimeProject, empty: emptyProject, canReceive: () => !tokenTemplateEditor.open && !sceneEditor.open && !document.getElementById("status-editor").open, stable: () => !sessionEnded && !state.isMoving && !persistencePointerDown, setLoading: loading => { workspaceLayers.inert = loading; assetExplorer.inert = loading; tokenDock.inert = loading || !state.tokenDockOpen; sceneDock.inert = loading || !state.sceneDockOpen; } };
+      const bridge = { prepareImport: prepareImportedProject, startDemonstrations: startSharedDemonstrations, snapshot: snapshotProject, restore: restoreProject, update: applyRealtimeProject, empty: emptyProject, canReceive: () => !tokenTemplateEditor.open && !sceneEditor.open && !document.getElementById("status-editor").open, stable: () => !sessionEnded && !state.isMoving && !persistencePointerDown, setLoading: loading => { lightingController?.setLoading(loading); workspaceLayers.inert = loading; assetExplorer.inert = loading; tokenDock.inert = loading || !state.tokenDockOpen; sceneDock.inert = loading || !state.sceneDockOpen; } };
+      const lightMarkers=document.createElement("section");
+      lightMarkers.className="lighting-markers";lightMarkers.hidden=true;lightMarkers.setAttribute("aria-label","Posições das fontes de luz");workspaceLayers.append(lightMarkers);
+      const lightEditor=document.createElement("section");
+      lightEditor.className="ui-panel token-status lighting-editor";lightEditor.hidden=true;lightEditor.inert=true;lightEditor.setAttribute("aria-labelledby","light-name");
+      lightEditor.innerHTML=`<header><h2 id="light-name">Radial</h2><button id="light-close" class="ui-button--icon" type="button" aria-label="Fechar iluminação">×</button></header>
+        <label class="light-color-row" for="light-color">Cor <input id="light-color" type="color" value="#ffcf89"></label>
+        <fieldset><label for="light-intensity">Intensidade (%)</label><section class="grid-settings__slider-row"><input id="light-intensity" type="range" min="0" max="100" step="1" value="70"><input id="light-intensity-number" class="ui-value" type="number" min="0" max="100" step="1" value="70" aria-label="Intensidade em porcentagem"></section></fieldset>
+        <fieldset><label for="light-radius">Alcance (quadrados)</label><section class="grid-settings__slider-row"><input id="light-radius" type="range" min="1" max="100" step="1" value="6"><input id="light-radius-number" class="ui-value" type="number" min="1" max="100" step="1" value="6" aria-label="Raio em quadrados"></section></fieldset>
+        <label class="light-switch-row" for="light-enabled">Iluminação ligada <input id="light-enabled" class="light-switch" type="checkbox" role="switch" checked></label>
+        <label class="light-switch-row" for="light-scene">Iluminar cenário <input id="light-scene" class="light-switch" type="checkbox" role="switch"></label>
+        <button id="light-remove" class="ui-button light-remove" type="button">Excluir iluminação</button>`;
+      tokenStatusLayer.append(lightEditor);
+      lightingController=CombatLighting.create({
+        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),editor:lightEditor,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
+        canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
+        getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,
+        toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
+        tokenOpen:()=>state.tokenDockOpen,setTokenOpen:setTokenDockOpen,closeSceneDock:()=>setSceneDockOpen(false)
+      });
       initializeUserRole();
+      lightingController.setRole();lightingController.schedule();
       ProjectController.start(bridge).catch(error => { document.getElementById("project-save-state").textContent = `Não foi possível recuperar o projeto: ${error.message}`; });
 
       // Integração opcional com agentes em navegadores que suportam WebMCP.
