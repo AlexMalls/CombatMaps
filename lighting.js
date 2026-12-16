@@ -4,17 +4,34 @@
 const MAX_LIGHTS=128,MAX_RADIUS=100,MIN_APERTURE=1,MAX_APERTURE=180;
 const radians=degrees=>degrees*Math.PI/180;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+const INNER_CONE_RATIO=.50;
+const fmt=n=>String(Math.round(n*100000)/100000);
+function conePlanes(direction,half){return [[-Math.sin(radians(direction-half)),Math.cos(radians(direction-half))],[Math.sin(radians(direction+half)),-Math.cos(radians(direction+half))]];}
 function validate(l){
  if(!l||typeof l.id!=='string'||!l.id||l.id.length>160||/[\\/]/.test(l.id)||['__proto__','constructor','prototype'].includes(l.id)||!['radial','focal'].includes(l.type)||typeof l.name!=='string'||!l.name.trim()||l.name.length>64||!Number.isFinite(l.x)||!Number.isFinite(l.y)||Math.abs(l.x)>1e9||Math.abs(l.y)>1e9||!/^#[0-9a-f]{6}$/i.test(l.color)||!Number.isInteger(l.intensity)||l.intensity<0||l.intensity>100||!Number.isInteger(l.radius)||l.radius<1||l.radius>MAX_RADIUS||typeof l.enabled!=='boolean'||typeof l.illuminateScene!=='boolean')throw Error('Iluminação inválida.');
  if(l.type==='focal'&&(!Number.isInteger(l.aperture)||l.aperture<MIN_APERTURE||l.aperture>MAX_APERTURE||!Number.isInteger(l.direction)||l.direction<0||l.direction>=360))throw Error('Abertura ou direção focal inválida.');
  return {id:l.id,type:l.type,name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,radius:l.radius,enabled:l.enabled,illuminateScene:l.illuminateScene,...(l.type==='focal'?{aperture:l.aperture,direction:l.direction}:{})};
 }
 function validateList(list){if(!Array.isArray(list)||list.length>MAX_LIGHTS)throw Error('Limite de fontes de luz por cena excedido.');const seen=new Set();return list.map(l=>{const clean=validate(l);if(seen.has(clean.id))throw Error('ID de iluminação duplicado.');seen.add(clean.id);return clean;});}
-function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>({...l,reach:l.radius*cell,power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(l.type==='focal'?{axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(l.aperture/2)),planes:[[-Math.sin(radians(l.direction-l.aperture/2)),Math.cos(radians(l.direction-l.aperture/2))],[Math.sin(radians(l.direction+l.aperture/2)),-Math.cos(radians(l.direction+l.aperture/2))]]}:{})}));}
+function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>({...l,reach:l.radius*cell,power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(l.type==='focal'?{axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(l.aperture/2)),planes:conePlanes(l.direction,l.aperture/2),innerPlanes:conePlanes(l.direction,l.aperture/2*INNER_CONE_RATIO)}:{})}));}
 // Precomputed dot product avoids trigonometry for every token and light.
 function insideBeam(l,dx,dy,distance){return l.type!=='focal'||distance===0||dx*l.axisX+dy*l.axisY>=distance*l.halfCos-1e-9;}
 // CSS conic coordinates start at the top, whereas map coordinates start at the right.
-function focalMask(l){return 'conic-gradient(from '+(l.direction+90-l.aperture/2)+'deg at 50% 50%, #000 0deg '+l.aperture+'deg, transparent '+l.aperture+'deg 360deg)';}
+function focalMask(l,position='50% 50%'){
+ const width=l.aperture,feather=width*(1-INNER_CONE_RATIO)/2,stops=[];
+ // Sample the smoothstep curve at six intervals, avoiding filters or blurred token silhouettes.
+ for(let i=0;i<=6;i++)stops.push('rgba(0,0,0,'+fmt(smooth(i/6))+') '+fmt(feather*i/6)+'deg');
+ stops.push('#000 '+fmt(width-feather)+'deg');
+ for(let i=1;i<=6;i++)stops.push('rgba(0,0,0,'+fmt(smooth(1-i/6))+') '+fmt(width-feather+feather*i/6)+'deg');
+ stops.push('transparent 360deg');
+ return 'conic-gradient(from '+fmt(l.direction+90-width/2)+'deg at '+position+', '+stops.join(', ')+')';
+}
+function angularFalloff(l,dx,dy,distance){
+ if(l.type!=='focal'||distance<1e-9)return 1;
+ const half=l.aperture/2,angle=Math.abs(Math.atan2(dx*l.axisY-dy*l.axisX,dx*l.axisX+dy*l.axisY))*180/Math.PI;
+ return smooth((half-angle)/(half*(1-INNER_CONE_RATIO)));
+}
 function focalClip(l){const steps=Math.max(1,Math.ceil(l.aperture/5)),points=['50% 50%'];for(let i=0;i<=steps;i++){const a=radians(l.direction-l.aperture/2+l.aperture*i/steps);points.push((50+50*Math.cos(a)).toFixed(5)+'% '+(50+50*Math.sin(a)).toFixed(5)+'%');}return 'polygon('+points.join(',')+')';}
 // Map-space polar coordinates: clockwise from the right, independent of camera zoom.
 function focalTip(l,cell){const a=radians(l.direction),reach=l.radius*cell;return {x:l.x+Math.cos(a)*reach,y:l.y+Math.sin(a)*reach};}
@@ -61,14 +78,16 @@ function tokenLightPatch(l,rect){
    if(nearest>=r*r&&!(x>=0&&x<=width&&y>=0&&y<=height))return null;
   }
  }
- const fmt=n=>String(Math.round(n*10000)/10000),rgb=l.r+','+l.g+','+l.b;
+ const rgb=l.r+','+l.g+','+l.b;
+ // Interior footprints keep the inexpensive shared background; only the penumbra uses a mask.
+ const masked=l.type==='focal'&&l.innerPlanes.some(([nx,ny])=>-nx*x-ny*y+Math.min(0,nx*width)+Math.min(0,ny*height)<-1e-9);
  const stops=[0,.25,.5,.75,1].map(t=>{const v=1-t;return 'rgba('+rgb+','+fmt(l.power*.72*v*v*(3-2*v))+') '+(t*100)+'%';});
- return {id:l.id,gradient:'radial-gradient(circle '+fmt(r)+'px at '+fmt(x)+'px '+fmt(y)+'px, '+stops.join(', ')+')',clip:polygon?'polygon('+polygon.map(([a,b])=>fmt(a/width*100)+'% '+fmt(b/height*100)+'%').join(',')+')':null};
+ return {id:l.id,gradient:'radial-gradient(circle '+fmt(r)+'px at '+fmt(x)+'px '+fmt(y)+'px, '+stops.join(', ')+')',clip:polygon?'polygon('+polygon.map(([a,b])=>fmt(a/width*100)+'% '+fmt(b/height*100)+'%').join(',')+')':null,mask:masked?focalMask(l,fmt(x)+'px '+fmt(y)+'px'):null};
 }
 function tokenLightLayers(lights,rect){const out=[];for(const l of lights){const patch=tokenLightPatch(l,rect);if(patch)out.push(patch);}return out;}
 function sample(lights,x,y){
  let total=0,r=0,g=0,b=0;
- for(const l of lights){const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)continue;const distance=Math.hypot(dx,dy);if(distance>=l.reach||!insideBeam(l,dx,dy,distance))continue;const t=1-distance/l.reach,w=l.power*t*t*(3-2*t);total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;}
+ for(const l of lights){const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)continue;const distance=Math.hypot(dx,dy);if(distance>=l.reach||!insideBeam(l,dx,dy,distance))continue;const t=1-distance/l.reach,w=l.power*t*t*(3-2*t)*angularFalloff(l,dx,dy,distance);total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;}
  if(total<.002)return null;
  return {color:'rgb('+Math.round(r/total)+','+Math.round(g/total)+','+Math.round(b/total)+')',opacity:Math.min(.72,total*.52),brightness:1+Math.min(1,total)*.55};
 }
@@ -190,14 +209,15 @@ function create(o){
   if(!old){const overlay=document.createElement('span');overlay.className='token__illumination';overlay.setAttribute('aria-hidden','true');image.after(overlay);old={overlay,key:'',parts:new Map()};tokenCache.set(token,old);}
   const url=image.currentSrc||image.src,key=JSON.stringify([url,patches]);
   if(key===old.key)return;old.key=key;old.overlay.hidden=false;old.overlay.style.setProperty('--light-image','url('+JSON.stringify(url)+')');
-  const full=patches.filter(p=>!p.clip),partial=patches.filter(p=>p.clip);
+  const full=patches.filter(p=>!p.mask&&!p.clip),partial=patches.filter(p=>p.mask||p.clip);
   const bg=full.map(p=>p.gradient).join(',')||'none';
   if(old.background!==bg){old.background=bg;old.overlay.style.backgroundImage=bg;}
   const wanted=new Set(partial.map(p=>p.id));
   for(const [id,part] of old.parts)if(!wanted.has(id)){part.node.remove();old.parts.delete(id);}
   for(const p of partial){let part=old.parts.get(p.id);if(!part){const node=document.createElement('span');node.className='token__light-patch';old.overlay.append(node);part={node};old.parts.set(p.id,part);}
    if(part.gradient!==p.gradient){part.gradient=p.gradient;part.node.style.backgroundImage=p.gradient;}
-   if(part.clip!==p.clip){part.clip=p.clip;part.node.style.clipPath=p.clip;}
+   if(part.clip!==p.clip){part.clip=p.clip;part.node.style.clipPath=p.clip||'none';}
+   if(part.mask!==p.mask){part.mask=p.mask;part.node.style.maskImage=p.mask||'none';part.node.style.webkitMaskImage=p.mask||'none';}
   }
   token.dataset.lit='true';lit.add(token);
  }
@@ -213,7 +233,7 @@ function create(o){
    for(const [id,node] of focalNodes)if(!wanted.has(id)){node.remove();focalNodes.delete(id);}
    for(const l of focals){let node=focalNodes.get(l.id);if(!node){node=document.createElement('span');node.className='scene-focal-light';background.append(node);focalNodes.set(l.id,node);}
     const mask=focalMask(l),size=l.reach*2+'px',gradient='radial-gradient(circle '+l.reach+'px at center, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.60)+') 0%, rgba('+l.r+','+l.g+','+l.b+','+(l.power*.30)+') 50%, transparent 100%)';
-    Object.assign(node.style,{left:l.x-l.reach+'px',top:l.y-l.reach+'px',width:size,height:size,backgroundImage:gradient,clipPath:focalClip(l),maskImage:mask,webkitMaskImage:mask});
+    Object.assign(node.style,{left:l.x-l.reach+'px',top:l.y-l.reach+'px',width:size,height:size,backgroundImage:gradient,maskImage:mask,webkitMaskImage:mask});
    }
   }
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
@@ -253,5 +273,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,focalMask,focalClip,focalTip,focalAim,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,focalMask,focalClip,focalTip,focalAim,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);
