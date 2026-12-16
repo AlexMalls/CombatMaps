@@ -32,3 +32,21 @@ test('indexed footprints match brute force for mixed sizes and negative coordina
  const {c}=setup(0);const list=[{col:-3,row:-3,size:3},{col:1,row:1,size:2},{col:8,row:-2,size:4}],index=c.createMovementOccupancy();list.forEach(p=>index.add(p));
  for(let x=-7;x<15;x++)for(let y=-7;y<10;y++)for(let size=1;size<=4;size++){const p={col:x,row:y,size};assert.equal(index.overlaps(p),list.some(other=>c.gridFootprintsOverlap(p,other)));}
 });
+
+test('mass guides share one continuously mounted animated gradient and reuse all distance labels',()=>{
+ let allocations=0,mutations=0,ids=0;
+ function node(name){allocations++;return {name,namespaceURI:'http://www.w3.org/2000/svg',attrs:{},children:[],textContent:'',get firstElementChild(){return this.children[0]},get lastElementChild(){return this.children.at(-1)},setAttribute(k,v){mutations++;this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]??null},append(...children){children.forEach(child=>{child.parent=this;this.children.push(child)})},remove(){this.parent.children.splice(this.parent.children.indexOf(this),1)},replaceChildren(){this.children=[]},querySelector(){return this.children.find(child=>child.attrs.class==='mass-movement-guides')||null}};}
+ const c=vm.createContext({document:{createElementNS:(_,name)=>node(name)},crypto:{randomUUID:()=>String(++ids)},state:{size:48},getCameraScale:()=>1,getGridOrigin:()=>({x:0,y:0}),getGridFootprintRect:(col,row)=>({centerX:col*48,centerY:row*48}),getRectEdgePointToward:a=>({x:a.centerX,y:a.centerY}),getRulerLabelPosition:(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2}),rulerNumberFormat:new Intl.NumberFormat('pt-BR')});
+ for(const name of ['clearMovementVisuals','renderMassMovementGuides'])vm.runInContext(source(name),c);
+ const host=node('div'),moves=Array.from({length:1000},(_,i)=>({from:{col:i%50,row:Math.floor(i/50),size:1},to:{col:i%50+4,row:Math.floor(i/50),size:1}}));
+ c.renderMassMovementGuides(host,moves);
+ const svg=host.firstElementChild,path=svg.firstElementChild,gradient=svg.children[1].firstElementChild,labels=svg.children.slice(2);
+ assert.equal(svg.children.length,1002);assert.equal(gradient.children.length,4);assert.equal(path.attrs.stroke,'url(#'+gradient.attrs.id+')');assert.equal((path.attrs.d.match(/M/g)||[]).length,1000);assert.equal(Number(gradient.attrs.x2)-Number(gradient.attrs.x1),192);
+ const before=allocations,unchanged=mutations;c.renderMassMovementGuides(host,moves);assert.equal(allocations,before);assert.equal(mutations,unchanged);
+ host.append(node('span'));c.clearMovementVisuals(host,true);assert.equal(host.children.length,1);assert.equal(host.firstElementChild,svg);
+ c.renderMassMovementGuides(host,moves.map(m=>({...m,to:{...m.to,col:m.to.col+1}})));assert.equal(svg.firstElementChild,path);assert.equal(svg.children[1].firstElementChild,gradient);assert.ok(svg.children.slice(2).every((label,i)=>label===labels[i]));
+ const other=node('div');c.renderMassMovementGuides(other,moves);assert.notEqual(other.firstElementChild.children[1].firstElementChild.attrs.id,gradient.attrs.id);
+ c.clearMovementVisuals(host,false);assert.equal(host.children.length,0);
+ assert.match(html,/animation:mass-movement-guide-flow 560ms linear infinite/);
+ assert.match(html,/@keyframes mass-movement-guide-flow \{ from \{ stroke-dashoffset:0; \} to \{ stroke-dashoffset:-12; \} \}/);
+});
