@@ -10,3 +10,10 @@ m.set(second,[40],x=>w=x,[0]);step(175);assert.deepEqual(w,[10]);m.remove(second
 m.set(key,[200,200],x=>v=x);reduced=true;step(180);assert.deepEqual(v,[200,200]);assert.equal(frame,null);
 m.set(second,[80],x=>w=x,[0]);assert.deepEqual(w,[80]);m.clear();assert.equal(frame,null);
 console.log({interpolation:true,retargetWithoutJump:true,unchangedTargetDoesNotRestart:true,cleanup:true,reducedMotion:true});
+
+let time=0,draw,tip;
+const line=Motion.create({duration:48,entryDuration:112,clock:()=>time,requestFrame:fn=>{draw=fn;return 1},cancelFrame:()=>{},reduced:()=>false});
+const send=x=>line.set('ruler',[x],v=>tip=v[0],[0]);
+send(0);send(112);time=28;draw();assert.equal(tip,28);
+send(124);assert.equal(tip,28);time=52;draw();assert.equal(tip,76);
+time=76;draw();assert.equal(tip,124);
