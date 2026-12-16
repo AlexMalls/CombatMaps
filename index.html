@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=radial1">
+  <link rel="stylesheet" href="lighting.css?v=focal1">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1802,7 +1802,7 @@
       <p id="command-message" class="sr-only" role="status" aria-live="polite"></p>
       <section id="lighting-dock" class="lighting-dock" data-open="false" aria-label="Ferramentas de iluminação" inert>
         <h2>Iluminação</h2>
-        <section class="lighting-dock__tools" aria-label="Tipos de iluminação"><button id="light-radial" class="lighting-dock__item" type="button" title="Clique para criar no centro ou arraste para o mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6m-5 3h4M8 15c0-2-4-3-4-7a8 8 0 0 1 16 0c0 4-4 5-4 7v1H8z"/><path d="M12 4v4m-2-2h4"/></svg><span>Radial</span></button></section>
+        <section class="lighting-dock__tools" aria-label="Tipos de iluminação"><button id="light-radial" class="lighting-dock__item" type="button" title="Clique para criar no centro ou arraste para o mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6m-5 3h4M8 15c0-2-4-3-4-7a8 8 0 0 1 16 0c0 4-4 5-4 7v1H8z"/><path d="M12 4v4m-2-2h4"/></svg><span>Radial</span></button><button id="light-focal" class="lighting-dock__item" type="button" title="Clique para criar no centro ou arraste para o mapa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12 19 4a17 17 0 0 1 0 16Z"/><path d="M5 12h12"/></svg><span>Focal</span></button></section>
         <h3>Iluminações da cena</h3><section id="lighting-list" class="lighting-dock__list" aria-label="Iluminações da cena atual"></section>
       </section>
       <section id="token-dock" class="token-dock" data-open="false" aria-label="Modelos de token para adicionar ao mapa" inert>
@@ -1962,8 +1962,8 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="lighting.js?v=radial1"></script>
-  <script src="project-store.js?v=radial1"></script>
+  <script src="lighting.js?v=focal1"></script>
+  <script src="project-store.js?v=focal1"></script>
   <script src="realtime-project.js"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
@@ -8320,12 +8320,13 @@
         <label class="light-color-row" for="light-color">Cor <input id="light-color" type="color" value="#ffcf89"></label>
         <fieldset><label for="light-intensity">Intensidade (%)</label><section class="grid-settings__slider-row"><input id="light-intensity" type="range" min="0" max="100" step="1" value="70"><input id="light-intensity-number" class="ui-value" type="number" min="0" max="100" step="1" value="70" aria-label="Intensidade em porcentagem"></section></fieldset>
         <fieldset><label for="light-radius">Alcance (quadrados)</label><section class="grid-settings__slider-row"><input id="light-radius" type="range" min="1" max="100" step="1" value="6"><input id="light-radius-number" class="ui-value" type="number" min="1" max="100" step="1" value="6" aria-label="Raio em quadrados"></section></fieldset>
+        <section id="light-focal-controls" hidden inert aria-label="Configurações do cone"><fieldset><label for="light-aperture">Abertura (°)</label><section class="grid-settings__slider-row"><input id="light-aperture" type="range" min="1" max="180" step="1" value="60"><input id="light-aperture-number" class="ui-value" type="number" min="1" max="180" step="1" value="60" aria-label="Abertura do cone em graus"></section></fieldset><fieldset><label for="light-direction">Direção (°)</label><section class="grid-settings__slider-row"><input id="light-direction" type="range" min="0" max="359" step="1" value="0"><input id="light-direction-number" class="ui-value" type="number" min="0" max="359" step="1" value="0" aria-label="Direção da iluminação em graus"></section></fieldset></section>
         <label class="light-switch-row" for="light-enabled">Iluminação ligada <input id="light-enabled" class="light-switch" type="checkbox" role="switch" checked></label>
         <label class="light-switch-row" for="light-scene">Iluminar cenário <input id="light-scene" class="light-switch" type="checkbox" role="switch"></label>
         <button id="light-remove" class="ui-button light-remove" type="button">Excluir iluminação</button>`;
       tokenStatusLayer.append(lightEditor);
       lightingController=CombatLighting.create({
-        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),editor:lightEditor,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
+        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),editor:lightEditor,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
         canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
         getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,
         toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
