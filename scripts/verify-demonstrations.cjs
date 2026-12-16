@@ -37,14 +37,36 @@ const revisionBefore=database.get('projects/main').revision;
 async function at(page,col,row){return page.evaluate(({col,row})=>{const stage=document.getElementById('camera-stage'),r=stage.getBoundingClientRect(),scale=r.width/stage.offsetWidth;return {x:r.left+(stage.offsetWidth/2+col*48)*scale,y:r.top+(stage.offsetHeight/2+row*48)*scale}},{col,row})}
 async function tool(page,name){if(await page.locator('#tools-panel').isHidden())await page.locator('#tools-trigger').click();await page.locator('[data-tool="'+name+'"]').click()}
 await tool(pc,'ruler');
+await phone.evaluate(()=>{
+  window.rulerFrames=[];
+  function sample(){
+    const line=document.querySelector('#shared-demonstrations [data-shared-ruler]');
+    if(line)window.rulerFrames.push(Number(line.getAttribute('x2')));
+    if(window.rulerFrames.at(-1)!==854)requestAnimationFrame(sample);
+  }
+  sample();
+});
 const start=await at(pc,-5,-2),end=await at(pc,-2,1);await pc.mouse.move(start.x,start.y);await pc.mouse.down();await pc.mouse.move(end.x,end.y,{steps:8});
 await phone.waitForSelector('#shared-demonstrations [data-shared-ruler]');await phone.waitForFunction(()=>[...document.querySelectorAll('#shared-demonstrations text')].some(n=>n.textContent==='6'));
 assert.equal(await phone.locator('#ruler-layer').getAttribute('data-active'),'false','remote tool must not activate the local ruler');
+await phone.waitForFunction(()=>window.rulerFrames.at(-1)===854,null,{timeout:5000});
+assert.ok(await phone.evaluate(()=>window.rulerFrames.some(x=>x>710&&x<854)),'remote ruler must travel through intermediate positions');
 const rulerLine=await phone.locator('#shared-demonstrations [data-shared-ruler]').evaluate(n=>['x1','y1','x2','y2'].map(k=>Number(n.getAttribute(k))));assert.deepEqual(rulerLine,[710,429,854,573]);
 await tool(phone,'highlight');
+await pc.evaluate(()=>{
+  window.fadedCells=false;
+  const layer=document.querySelector('#shared-demonstrations');
+  const observer=new MutationObserver(()=>{
+    if([...layer.querySelectorAll('.grid-highlight-cell')].some(n=>n.getAnimations().length)){
+      window.fadedCells=true;observer.disconnect();
+    }
+  });
+  observer.observe(layer,{subtree:true,childList:true});
+});
 const highlightButton=phone.locator('[data-tool="highlight"]');await highlightButton.focus();await phone.keyboard.press('ArrowLeft');await phone.locator('[data-highlight-shape="cone"]').click();
 const hstart=await at(phone,0,0),hend=await at(phone,2,1);await phone.mouse.move(hstart.x,hstart.y);await phone.mouse.down();await phone.mouse.move(hend.x,hend.y,{steps:6});
 await pc.waitForSelector('#shared-demonstrations .grid-highlight-cell');assert.equal(database.get('projects/main').revision,revisionBefore,'temporary tools must not save the project');
+assert.ok(await pc.evaluate(()=>window.fadedCells),'remote cells should animate into view');
 for (const page of [pc,phone]) {
  await page.waitForFunction(()=>document.querySelector('[data-tool-author="ruler"]')?.textContent==='Alê'&&document.querySelector('[data-tool-author="highlight"]')?.textContent==='Lua',null,{timeout:5000});
 }
