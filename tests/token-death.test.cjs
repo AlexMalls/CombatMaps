@@ -9,7 +9,7 @@ function setup(){
     setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},contains:()=>false,
     getBoundingClientRect:()=>({left:100,right:148,top:200,bottom:248,width:48,height:48}),classList:{add(){},remove(){}}};
   const c=vm.createContext({TOKEN_TYPES:{},token,tokens:[token],tokenIds:new WeakMap(),tokenData:new Map(),tokenDeaths:new Map(),tokenStatusPanels:new Map(),
-    tokenLifeFormat:new Intl.NumberFormat('pt-BR'),state:{isMoving:false,touchMode:false},
+    browserPreferences:{role:'master'},isMasterMode:()=>true,matchMedia:()=>({matches:false}),tokenLifeFormat:new Intl.NumberFormat('pt-BR'),state:{isMoving:false,touchMode:false},
     movementHistory:[],movementRedoHistory:[],MOVEMENT_HISTORY_LIMIT:5,hasPriorityTool:()=>false,
     scheduleTokenStatusPositions(){},updateMovementHistoryUI(){},debugLog(){},closeTokenStatus(){},
     deselectToken:t=>{t.dataset.selected='false'},closeTokenActionMenu(){},updateTokenGeometry(){},updateTokenSelectionNumbers(){},updateGridPointMarkers(){},updateAllTokens(){},
@@ -17,7 +17,7 @@ function setup(){
     workspaceCard:{getBoundingClientRect:()=>({left:0,top:0})},
     tokenStatusLayer:{append(node){c.puff=node}},document:{activeElement:null,createElement(){return {style:{},setAttribute(){},remove(){this.removed=true}}}},
     removeLastGridPoint:()=>false,hasSelectedToken:()=>false,clearTokenSelection(){}});
-  for(const name of ['registerTokenData','getTokenInfo','getTokenDamagePercent','updateTokenHealthVisuals','cancelTokenDeath','beginTokenDeath','applyTokenLifeState','changeTokenLife',
+  for(const name of ['registerTokenData','getTokenInfo','getTokenDamagePercent','canEditTokenLife','updateTokenHealthVisuals','cancelTokenDeath','settleDeadToken','beginTokenDeath','applyTokenLifeState','reconcileRemoteTokenLife','changeTokenLife',
     'undoLastMovement','redoLastMovement','undoGridPointOrClearSelection','clearMovementHistory','getTokenGridState','recordMovementHistory'])vm.runInContext(source(name),c);
   vm.runInContext('registerTokenData(token)',c);
   c.run=(text)=>vm.runInContext(text,c);
@@ -74,4 +74,15 @@ test('mobile movements and health share history so a newer move is undone before
   c.run('undoGridPointOrClearSelection()');c.tick(640);
   assert.equal(other.dataset.gridCol,'0');assert.equal(c.run('getTokenInfo(token).life'),0);
   c.run('undoGridPointOrClearSelection()');assert.equal(c.run('getTokenInfo(token).life'),1000);
+});
+
+test('remote life zero plays the existing flash and puff exactly once, survives duplicate snapshots and revives cleanly',()=>{
+ const c=setup();c.run('getTokenInfo(token).life=0;reconcileRemoteTokenLife(token,1000,0,true)');assert.equal(c.token.dataset.deathPhase,'flash');const scheduled=c.timers.size;
+ c.run('reconcileRemoteTokenLife(token,0,0,true)');assert.equal(c.timers.size,scheduled);
+ c.tick(620);c.tick(900);assert.equal(c.token.dataset.deathPhase,'puff');c.tick(1520);assert.equal(c.token.dataset.dead,'true');
+ c.run('getTokenInfo(token).life=1000;reconcileRemoteTokenLife(token,0,1000,true)');assert.equal(c.token.dataset.dead,'false');assert.equal(c.token.dataset.deathPhase,'');
+});
+test('death in another scene is silent and a player cannot damage, heal or replay health history',()=>{
+ const c=setup();c.run('getTokenInfo(token).life=0;reconcileRemoteTokenLife(token,1000,0,false)');assert.equal(c.token.dataset.dead,'true');assert.equal(c.timers.size,0);
+ c.run('getTokenInfo(token).life=5000;cancelTokenDeath(token);changeTokenLife(token,-1000)');c.browserPreferences.role='player';assert.equal(c.run('changeTokenLife(token,-1000)'),false);assert.equal(c.run('changeTokenLife(token,1000)'),false);assert.equal(c.run('undoLastMovement()'),false);assert.equal(c.run('getTokenInfo(token).life'),4000);
 });
