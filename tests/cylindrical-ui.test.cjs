@@ -26,11 +26,14 @@ test('cylindrical palette, card, arrow drag, corner resize and scenario overlay 
   const old={x:l.x,y:l.y,width:l.width,height:l.height};
   const tip=Lighting.rectangleTip(l,1);arrow.fire('pointerdown',{clientX:tip.x,clientY:tip.y});arrow.fire('pointermove',{clientX:l.x,clientY:l.y+54});arrow.fire('pointerup',{clientX:l.x,clientY:l.y+54});flush();
   assert.equal(l.direction,90);assert.deepEqual({x:l.x,y:l.y,width:l.width,height:l.height},old);
-  const q=Lighting.rectangleBounds(l,48);corner.fire('pointerdown',{clientX:q.right,clientY:q.bottom});corner.fire('pointermove',{clientX:l.x+72,clientY:l.y+120});corner.fire('pointerup',{clientX:l.x+72,clientY:l.y+120});flush();
+  const q=Lighting.rectangleCorner(l,48),to=Lighting.rectanglePoint(l,72,120);assert.equal(corner.style.left,q.x+'px');assert.equal(corner.style.top,q.y+'px');
+  const guide=markers.children.find(n=>n.dataset.shape==='cylindrical'&&n.children.length===3);assert.equal(guide.children[0].attrs.d,'M '+Lighting.rectangleBounds(l,48).corners.map(p=>p.x+' '+p.y).join(' L ')+' Z');
+  corner.fire('pointerdown',{clientX:q.x,clientY:q.y});corner.fire('pointermove',{clientX:to.x,clientY:to.y});corner.fire('pointerup',{clientX:to.x,clientY:to.y});flush();
   assert.equal(l.width,3);assert.equal(l.height,5);assert.equal(l.direction,90);assert.equal(l.x,old.x);assert.equal(l.y,old.y);
   by('#light-rectangle-width').value='7';by('#light-rectangle-width').fire('input');flush();assert.equal(l.width,7);
   by('#light-scene').checked=true;by('#light-scene').fire('change');flush();
-  assert.equal(background.hidden,false);const patch=background.children[0];assert.equal(patch.style.width,'336px');assert.equal(patch.style.height,'240px');assert.match(patch.style.maskImage,/linear-gradient\(to right.*linear-gradient\(to bottom/);
+  assert.equal(background.hidden,false);const patch=background.children[0];assert.equal(patch.style.width,'336px');assert.equal(patch.style.height,'240px');assert.match(patch.style.maskImage,/linear-gradient\(90deg.*linear-gradient\(180deg/);assert.equal(patch.style.transform,'rotate(90deg)');
+  by('#light-direction').value='45';by('#light-direction').fire('input');flush();assert.equal(l.direction,45);assert.equal(patch.style.transform,'rotate(45deg)');
   focalPalette.fire('click');flush();assert.equal(scene.lights.length,2);assert.equal(by('#light-rectangle-controls').hidden,true);assert.equal(by('#light-radius-controls').hidden,false);assert.equal(by('#light-aperture-controls').hidden,false);
  }finally{Object.assign(global,saved);}
 });

@@ -33,51 +33,78 @@ function conePlanes(direction,half){return [[-Math.sin(radians(direction-half)),
 const MAX_SHADOW_OPACITY=.72,DEFAULT_SHADOW_HEIGHT=50,DEFAULT_SHADOW_DEFINITION=80;
 const castsShadows=l=>l.shadowEnabled!==false;
 const hasDynamicDefinition=l=>l.type!=='cylindrical'&&l.shadowDynamicDefinition!==false;
-// A cylindrical light is a bounded field of parallel rays. Its center is
-// an editing handle, not an emitter; dimensions are independent of direction.
+// A cylindrical light is a rectangular field of parallel rays. The field
+// and direction rotate together about its fixed center; size is local.
+function rectangleAxes(l){
+ const snap=n=>Math.abs(n)<1e-12?0:n;
+ return [l.axisX??snap(Math.cos(radians(l.direction))),l.axisY??snap(Math.sin(radians(l.direction)))];
+}
+function rectanglePoint(l,x,y){const [u,v]=rectangleAxes(l);return {x:l.x+u*x-v*y,y:l.y+v*x+u*y};}
+function rectangleLocal(l,x,y){const [u,v]=rectangleAxes(l),dx=x-l.x,dy=y-l.y;return {x:u*dx+v*dy,y:-v*dx+u*dy};}
 function rectangleBounds(l,cell){
  const width=l.width*cell,height=l.height*cell,left=l.x-width/2,top=l.y-height/2;
- return {left,top,right:left+width,bottom:top+height,width,height};
+ const corners=[[-width/2,-height/2],[width/2,-height/2],[width/2,height/2],[-width/2,height/2]].map(([x,y])=>rectanglePoint(l,x,y));
+ return {left,top,right:left+width,bottom:top+height,width,height,corners};
 }
 function rectangleFeather(l){return .25*clamp((l.softness??DEFAULT_SOFTNESS)/100,0,1);}
 function rectangleFalloff(l,x,y){
- const q=l.area;if(!q||x<q.left||x>q.right||y<q.top||y>q.bottom)return 0;
+ const q=l.area;if(!q)return 0;
+ const p=rectangleLocal(l,x,y),dx=q.width/2-Math.abs(p.x),dy=q.height/2-Math.abs(p.y);
+ if(dx<-1e-9||dy<-1e-9)return 0;
  const f=rectangleFeather(l);if(f===0)return 1;
- return smooth(Math.min(x-q.left,q.right-x)/(f*q.width))*smooth(Math.min(y-q.top,q.bottom-y)/(f*q.height));
+ return smooth(dx/(f*q.width))*smooth(dy/(f*q.height));
 }
-function rectangleIntersection(q,rect){
- const left=Math.max(q.left,rect.left),top=Math.max(q.top,rect.top),right=Math.min(q.right,rect.left+rect.width),bottom=Math.min(q.bottom,rect.top+rect.height);
- return right>left&&bottom>top?{left,top,right,bottom}:null;
+function rectangleContains(l,rect,inset=0){
+ const q=l.area,[u,v]=rectangleAxes(l),p=rectangleLocal(l,rect.left+rect.width/2,rect.top+rect.height/2);
+ return Math.abs(p.x)+(Math.abs(u)*rect.width+Math.abs(v)*rect.height)/2<=q.width*(.5-inset)+1e-9&&Math.abs(p.y)+(Math.abs(v)*rect.width+Math.abs(u)*rect.height)/2<=q.height*(.5-inset)+1e-9;
 }
-function rectangleMask(l,left,top){
+function rectangleIntersection(l,rect){
+ const q=l.area,[u,v]=rectangleAxes(l),p=rectangleLocal(l,rect.left+rect.width/2,rect.top+rect.height/2);
+ // Separating-axis reject in the rotated light frame and the map frame.
+ const hw=rect.width/2,hh=rect.height/2,a=q.width/2,b=q.height/2,eps=1e-9;
+ if(Math.abs(p.x)>=a+Math.abs(u)*hw+Math.abs(v)*hh-eps||Math.abs(p.y)>=b+Math.abs(v)*hw+Math.abs(u)*hh-eps||
+    Math.abs(rect.left+hw-l.x)>=hw+Math.abs(u)*a+Math.abs(v)*b-eps||
+    Math.abs(rect.top+hh-l.y)>=hh+Math.abs(v)*a+Math.abs(u)*b-eps)return null;
+ let points=[[0,0],[rect.width,0],[rect.width,rect.height],[0,rect.height]];
+ const dx=rect.left-l.x,dy=rect.top-l.y;
+ for(const [nx,ny,margin] of [[u,v,a],[-u,-v,a],[-v,u,b],[v,-u,b]]){
+  points=clipHalfPlane(points,nx,ny,margin+nx*dx+ny*dy);if(points.length<3)return null;
+ }
+ return points;
+}
+function rectangleMask(l,left,top,width,height,local=false){
  const q=l.area,f=rectangleFeather(l);if(!f)return null;
- const axis=(direction,start,size)=>{
+ const [u,v]=local?[1,0]:rectangleAxes(l),direction=local?0:l.direction;
+ // CSS linear-gradient measures pixel stops from the projection of the
+ // box's extreme corner, not from its top-left when the angle is diagonal.
+ const axis=(nx,ny,angle,size)=>{
+  const start=nx*(l.x-left)+ny*(l.y-top)-Math.min(0,nx*width)-Math.min(0,ny*height)-size/2;
   const stops=[];for(let i=0;i<=6;i++)stops.push('rgba(0,0,0,'+fmt(smooth(i/6))+') '+fmt(start+size*f*i/6)+'px');
   stops.push('#000 '+fmt(start+size*(1-f))+'px');
   for(let i=1;i<=6;i++)stops.push('rgba(0,0,0,'+fmt(smooth(1-i/6))+') '+fmt(start+size*(1-f+f*i/6))+'px');
-  return 'linear-gradient(to '+direction+', '+stops.join(', ')+')';
+  return 'linear-gradient('+((angle%360+360)%360)+'deg, '+stops.join(', ')+')';
  };
- return axis('right',q.left-left,q.width)+', '+axis('bottom',q.top-top,q.height);
+ return axis(u,v,direction+90,q.width)+', '+axis(-v,u,direction+180,q.height);
 }
 function solidGradient(l,opacity){const c='rgba('+l.r+','+l.g+','+l.b+','+fmt(l.power*opacity)+')';return 'linear-gradient('+c+','+c+')';}
 function rectanglePatch(l,rect){
- const q=rectangleIntersection(l.area,rect);if(!q)return null;
- const a=fmt((q.top-rect.top)/rect.height*100),b=fmt((rect.left+rect.width-q.right)/rect.width*100),c=fmt((rect.top+rect.height-q.bottom)/rect.height*100),d=fmt((q.left-rect.left)/rect.width*100);
- const clip=a==='0'&&b==='0'&&c==='0'&&d==='0'?null:'inset('+a+'% '+b+'% '+c+'% '+d+'%)';
- const f=rectangleFeather(l),area=l.area,solid=f===0||(q.left>=area.left+f*area.width&&q.right<=area.right-f*area.width&&q.top>=area.top+f*area.height&&q.bottom<=area.bottom-f*area.height);
- const mask=solid?null:rectangleMask(l,rect.left,rect.top);
+ const points=rectangleIntersection(l,rect);if(!points)return null;
+ const clip=rectangleContains(l,rect)?null:'polygon('+points.map(([x,y])=>fmt(clamp(x/rect.width,0,1)*100)+'% '+fmt(clamp(y/rect.height,0,1)*100)+'%').join(',')+')';
+ const f=rectangleFeather(l),mask=f&&!rectangleContains(l,rect,f)?rectangleMask(l,rect.left,rect.top,rect.width,rect.height):null;
  return {id:l.id,gradient:solidGradient(l,.72),clip,mask,...(mask?{maskComposite:'intersect'}:{})};
 }
 // Polar direction uses the same map coordinates as the focal light.
 function rectangleAim(l,p){const dx=p.x-l.x,dy=p.y-l.y;return Math.hypot(dx,dy)<1e-6?l.direction:(Math.round(Math.atan2(dy,dx)*180/Math.PI)+360)%360;}
 function rectangleTip(l,scale){const a=radians(l.direction),r=54/Math.max(.05,scale);return {x:l.x+Math.cos(a)*r,y:l.y+Math.sin(a)*r};}
-function rectangleResize(l,p,cell){return {width:clamp(Math.round(2*(p.x-l.x)/cell),1,MAX_RECT_SIZE),height:clamp(Math.round(2*(p.y-l.y)/cell),1,MAX_RECT_SIZE)};}
+function rectangleCorner(l,cell){return rectanglePoint(l,l.width*cell/2,l.height*cell/2);}
+function rectangleResize(l,p,cell){const q=rectangleLocal(l,p.x,p.y);return {width:clamp(Math.round(2*q.x/cell),1,MAX_RECT_SIZE),height:clamp(Math.round(2*q.y/cell),1,MAX_RECT_SIZE)};}
 function shadowProjection(l,rect){
  if(!castsShadows(l)||!(l.power>0&&l.reach>0&&rect.width>0&&rect.height>0))return null;
  const cx=rect.left+rect.width/2,cy=rect.top+rect.height/2,dx=cx-l.x,dy=cy-l.y,distance=Math.hypot(dx,dy),size=Math.min(rect.width,rect.height);
  if(l.type==='cylindrical'){
-  const overlap=rectangleIntersection(l.area,rect);if(!overlap)return null;
-  const strength=Math.max(rectangleFalloff(l,cx,cy),.5*rectangleFalloff(l,(overlap.left+overlap.right)/2,(overlap.top+overlap.bottom)/2));
+  const overlap=rectangleIntersection(l,rect);if(!overlap)return null;
+  const center=overlap.reduce((p,q)=>[p[0]+q[0]/overlap.length,p[1]+q[1]/overlap.length],[rect.left,rect.top]);
+  const strength=Math.max(rectangleFalloff(l,cx,cy),.5*rectangleFalloff(l,center[0],center[1]));
   const opacity=MAX_SHADOW_OPACITY*l.power*strength;if(opacity<.002)return null;
   const height=clamp((l.shadowHeight??DEFAULT_SHADOW_HEIGHT)/100,0,1),length=size*(.07+4.5*(1-height)**2);
   const definition=clamp((l.shadowDefinition??DEFAULT_SHADOW_DEFINITION)/100,0,1),blur=size*.20*(1-definition)**1.5;
@@ -271,10 +298,14 @@ function createShadowRenderer(canvas,onChange=()=>{}){
     const farX=Math.max(Math.abs(p.left-l.x),Math.abs(p.right-l.x)),farY=Math.max(Math.abs(p.top-l.y),Math.abs(p.bottom-l.y));
     if(l.type==='cylindrical'){
      const q=l.area,f=rectangleFeather(l);
-     if(p.left<q.left+f*q.width||p.right>q.right-f*q.width||p.top<q.top+f*q.height||p.bottom>q.bottom-f*q.height){
-      if(!f){scratch.fillStyle='#fff';scratch.fillRect(q.left,q.top,q.width,q.height);}
-      else for(const [ax,ay,bx,by] of [[q.left,q.top,q.right,q.top],[q.left,q.top,q.left,q.bottom]]){
-       const g=scratch.createLinearGradient(ax,ay,bx,by);
+     if(!rectangleContains(l,{left:p.left,top:p.top,width:p.right-p.left,height:p.bottom-p.top},f)){
+      if(!f){
+       // Transform the hard rectangular mask about the light's center.
+       const [u,v]=rectangleAxes(l);scratch.save();
+       scratch.setTransform(ratio*u,ratio*v,-ratio*v,ratio*u,(l.x-left)*ratio-x0,(l.y-top)*ratio-y0);
+       scratch.fillStyle='#fff';scratch.fillRect(-q.width/2,-q.height/2,q.width,q.height);scratch.restore();
+      }else for(const [a,b,size] of [[l.axisX,l.axisY,q.width],[-l.axisY,l.axisX,q.height]]){
+       const g=scratch.createLinearGradient(l.x-a*size/2,l.y-b*size/2,l.x+a*size/2,l.y+b*size/2);
        for(let i=0;i<=6;i++)g.addColorStop(f*i/6,'rgba(255,255,255,'+smooth(i/6)+')');
        g.addColorStop(1-f,'#fff');
        for(let i=1;i<=6;i++)g.addColorStop(1-f+f*i/6,'rgba(255,255,255,'+smooth(1-i/6)+')');
@@ -525,7 +556,7 @@ function create(o){
  function syncSoftness(l){if(softness&&softnessNumber)softness.value=softnessNumber.value=String(l.softness??DEFAULT_SOFTNESS);}
  function endSoftness(){const d=softDrag;softDrag=null;if(d&&softHandle.hasPointerCapture?.(d.pointer))softHandle.releasePointerCapture(d.pointer);}
  function softnessAt(e){const d=softDrag,l=current();if(!d||d.pointer!==e.pointerId||!canEdit()||o.isMoving()||l?.id!==d.id||!directional(l)){endSoftness();return;}const p=o.toWorld(e.clientX,e.clientY),point={x:p.x+d.dx,y:p.y+d.dy};if(l.type==='cylindrical'){Object.assign(l,rectangleResize(l,point,o.cell()));syncRectangleFields(l);}else{l.softness=focalSoftnessAt(l,point);syncSoftness(l);}schedule();}
- softHandle.addEventListener('pointerdown',e=>{const l=current();if(!canEdit()||o.isMoving()||!directional(l)||e.button!==0||softDrag||aimDrag)return;e.stopPropagation();e.preventDefault();const p=o.toWorld(e.clientX,e.clientY),at=l.type==='cylindrical'?{x:l.x+l.width*o.cell()/2,y:l.y+l.height*o.cell()/2}:focalSoftnessPoint(l,o.cell());softDrag={id:l.id,pointer:e.pointerId,dx:at.x-p.x,dy:at.y-p.y};softHandle.setPointerCapture?.(e.pointerId);});
+ softHandle.addEventListener('pointerdown',e=>{const l=current();if(!canEdit()||o.isMoving()||!directional(l)||e.button!==0||softDrag||aimDrag)return;e.stopPropagation();e.preventDefault();const p=o.toWorld(e.clientX,e.clientY),at=l.type==='cylindrical'?rectangleCorner(l,o.cell()):focalSoftnessPoint(l,o.cell());softDrag={id:l.id,pointer:e.pointerId,dx:at.x-p.x,dy:at.y-p.y};softHandle.setPointerCapture?.(e.pointerId);});
  softHandle.addEventListener('pointermove',e=>{if(softDrag?.pointer!==e.pointerId)return;e.stopPropagation();e.preventDefault();softnessAt(e);});
  softHandle.addEventListener('pointerup',e=>{if(softDrag?.pointer!==e.pointerId)return;e.stopPropagation();softnessAt(e);endSoftness();schedule();});
  for(const event of ['pointercancel','lostpointercapture'])softHandle.addEventListener(event,e=>{if(softDrag?.pointer===e.pointerId){endSoftness();schedule();}});
@@ -538,13 +569,13 @@ function create(o){
   if(key===aimKey)return;aimKey=key;aimGuide.style.display='';aimHandle.hidden=false;softHandle.hidden=false;
   aimGuide.dataset.shape=l.type;aimHandle.dataset.shape=l.type;softHandle.dataset.shape=l.type;
   const q=cyl?rectangleBounds(l,cell):null;
-  aimOutline.setAttribute('d',cyl?'M '+q.left+' '+q.top+' H '+q.right+' V '+q.bottom+' H '+q.left+' Z':focalOutline(l,cell));
+  aimOutline.setAttribute('d',cyl?'M '+q.corners.map(p=>fmt(p.x)+' '+fmt(p.y)).join(' L ')+' Z':focalOutline(l,cell));
   for(const [k,v] of [['x1',l.x],['y1',l.y],['x2',tip.x],['y2',tip.y]])aimAxis.setAttribute(k,v);
   aimGuide.style.setProperty('--light-color',l.color);aimHandle.style.setProperty('--light-color',l.color);
   aimHandle.style.left=tip.x+'px';aimHandle.style.top=tip.y+'px';aimHandle.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));aimHandle.style.setProperty('--light-direction',l.direction+'deg');
   aimHandle.setAttribute('aria-label',cyl?'Girar direção da luz cilíndrica: '+l.direction+' graus':'Ajustar cone: direção '+l.direction+' graus, alcance '+l.radius+' quadrados');
-  aimHandle.title=cyl?'Arraste a ponta da seta em torno do centro para girar. A área não muda.':'Arraste para girar ou ajustar o alcance. Setas esquerda/direita giram; cima/baixo alteram alcance.';
-  const at=cyl?{x:q.right,y:q.bottom}:focalSoftnessPoint(l,cell);
+  aimHandle.title=cyl?'Arraste a ponta da seta em torno do centro para girar a iluminação e sua área.':'Arraste para girar ou ajustar o alcance. Setas esquerda/direita giram; cima/baixo alteram alcance.';
+  const at=cyl?rectangleCorner(l,cell):focalSoftnessPoint(l,cell);
   softTrack.setAttribute('d',cyl?'':focalSoftnessTrack(l,cell));softHandle.style.left=at.x+'px';softHandle.style.top=at.y+'px';softHandle.style.setProperty('--light-color',l.color);softHandle.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));
   softHandle.setAttribute('aria-label',cyl?'Redimensionar área: '+l.width+' por '+l.height+' quadrados':'Ajustar suavização: '+(l.softness??DEFAULT_SOFTNESS)+'%');
   softHandle.title=cyl?'Arraste o canto para ajustar largura e comprimento. Use as setas no teclado.':'Arraste para o centro para suavizar ou para a lateral para definir a borda.';
@@ -649,8 +680,8 @@ function create(o){
    for(const [id,node] of focalNodes)if(!wanted.has(id)){node.remove();focalNodes.delete(id);}
    for(const l of directionalLights){let node=focalNodes.get(l.id);if(!node){node=document.createElement('span');node.className='scene-focal-light';background.append(node);focalNodes.set(l.id,node);}
     const cyl=l.type==='cylindrical',q=cyl?l.area:{left:l.x-l.reach,top:l.y-l.reach,width:l.reach*2,height:l.reach*2};
-    const mask=cyl?rectangleMask(l,q.left,q.top):focalMask(l),gradient=cyl?solidGradient(l,.60):distanceGradient(l,'center',.60,true);
-    Object.assign(node.style,{left:q.left+'px',top:q.top+'px',width:q.width+'px',height:q.height+'px',backgroundImage:gradient,maskImage:mask||'none',webkitMaskImage:mask||'none',maskComposite:cyl?'intersect':'add',webkitMaskComposite:cyl?'source-in':'source-over'});
+    const mask=cyl?rectangleMask(l,q.left,q.top,q.width,q.height,true):focalMask(l),gradient=cyl?solidGradient(l,.60):distanceGradient(l,'center',.60,true);
+    Object.assign(node.style,{left:q.left+'px',top:q.top+'px',width:q.width+'px',height:q.height+'px',transform:cyl?'rotate('+l.direction+'deg)':'none',transformOrigin:'center',backgroundImage:gradient,maskImage:mask||'none',webkitMaskImage:mask||'none',maskComposite:cyl?'intersect':'add',webkitMaskComposite:cyl?'source-in':'source-over'});
    }
   }
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
@@ -704,5 +735,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

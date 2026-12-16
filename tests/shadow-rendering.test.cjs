@@ -65,5 +65,9 @@ test('cylindrical shadows use parallel rays and stop at the rectangular border',
   render({},'right');assert.ok(px(300,151)<100);assert.equal(px(330,151),255);assert.equal(px(220,151),255);
   render({direction:180},'left');assert.ok(px(220,151)<100);assert.equal(px(300,151),255);assert.equal(px(65,151),255);
   render({softness:100},'feather');assert.ok(px(313,151)>px(290,151));assert.equal(px(325,151),255);
+  // Rotate the light and its shadow boundary for a token near its center.
+  token.rect.left=180;render({direction:45},'diagonal');assert.ok(px(257,208)<100);assert.equal(px(300,251),255);
+  render({direction:45,softness:100},'diagonal-feather');assert.ok(px(275,226)>px(240,191));assert.equal(px(300,251),255);
+  render({direction:90},'vertical');assert.ok(px(200,240)<100);assert.equal(px(200,270),255);
  }finally{global.document=previousDocument;}
 });

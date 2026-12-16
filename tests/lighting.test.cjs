@@ -368,13 +368,19 @@ test('transparent margins and separated figures use independent opaque foot cont
 });
 
 const cylindrical=(patch={})=>({id:'c',type:'cylindrical',name:'Cilíndrica 1',x:240,y:240,width:8,height:4,direction:0,softness:0,color:'#fffabc',intensity:80,enabled:true,illuminateScene:true,...patch});
-test('cylindrical field illuminates the complete rectangle uniformly, independent of direction and center distance',()=>{
+test('cylindrical field rotates with the arrow and illuminates uniformly at any orientation',()=>{
  const prepared=Lighting.prepare([cylindrical()],48)[0],same=Lighting.sample([prepared],240,240);
- assert.deepEqual(prepared.area,{left:48,top:144,right:432,bottom:336,width:384,height:192});
+ assert.deepEqual(prepared.area.corners,[{x:48,y:144},{x:432,y:144},{x:432,y:336},{x:48,y:336}]);
  for(const [x,y] of [[50,146],[430,334],[50,240],[240,335]])assert.deepEqual(Lighting.sample([prepared],x,y),same);
  for(const [x,y] of [[47,240],[433,240],[240,143],[240,337]])assert.equal(Lighting.sample([prepared],x,y),null);
- const rotated=Lighting.prepare([cylindrical({direction:217,dynamicDistance:true})],48)[0];
- assert.deepEqual(rotated.area,prepared.area);assert.deepEqual(Lighting.sample([rotated],430,334),same);
+ for(const direction of [45,90,217,359]){
+  const rotated=Lighting.prepare([cylindrical({direction,dynamicDistance:true})],48)[0];
+  for(const [x,y] of [[-190,-94],[190,94],[190,0],[0,94]]){const p=Lighting.rectanglePoint(rotated,x,y);assert.deepEqual(Lighting.sample([rotated],p.x,p.y),same);}
+  for(const [x,y] of [[193,0],[0,97],[-193,0],[0,-97]]){const p=Lighting.rectanglePoint(rotated,x,y);assert.equal(Lighting.sample([rotated],p.x,p.y),null);}
+  assert.equal(Lighting.isDistanceDynamic(rotated),false);
+ }
+ const rotated=Lighting.prepare([cylindrical({direction:90})],48)[0];
+ assert.equal(Lighting.sample([rotated],430,334),null);assert.deepEqual(Lighting.sample([rotated],240,430),same);
  assert.equal(Lighting.isDistanceDynamic(rotated),false);
 });
 test('cylindrical edges feather in both axes and partial token footprints are clipped precisely',()=>{
@@ -383,11 +389,22 @@ test('cylindrical edges feather in both axes and partial token footprints are cl
  assert.equal(Lighting.rectangleFalloff(l,48,240),0);
  assert.ok(Lighting.rectangleFalloff(l,72,240)>0&&Lighting.rectangleFalloff(l,72,240)<1);
  assert.ok(Lighting.rectangleFalloff(l,72,156)<Lighting.rectangleFalloff(l,72,240));
- const partial=Lighting.tokenLightPatch(l,{left:24,top:192,width:48,height:48});assert.ok(partial.clip.includes('50%'));assert.equal(partial.maskComposite,'intersect');assert.match(partial.mask,/linear-gradient\(to right.*linear-gradient\(to bottom/);
+ const partial=Lighting.tokenLightPatch(l,{left:24,top:192,width:48,height:48});assert.ok(partial.clip.includes('50%'));assert.equal(partial.maskComposite,'intersect');assert.match(partial.mask,/linear-gradient\(90deg.*linear-gradient\(180deg/);
  const whole=Lighting.tokenLightPatch(l,{left:200,top:200,width:48,height:48});assert.equal(whole.mask,null);assert.equal(whole.clip,null);
  assert.equal(Lighting.tokenLightPatch(l,{left:0,top:0,width:48,height:48}),null);
 });
-test('a cylindrical light rotates the arrow only and resizes from the opposite corner independently',()=>{
+test('rotated rectangular token patches reject bounding-box corners and feather along both rotated axes',()=>{
+ const [l]=Lighting.prepare([cylindrical({direction:45,softness:50})],48);
+ const local=(x,y)=>Lighting.rectanglePoint(l,x,y),center=local(0,0),edge=local(180,0);
+ assert.equal(Lighting.rectangleFalloff(l,center.x,center.y),1);
+ assert.ok(Lighting.rectangleFalloff(l,edge.x,edge.y)>0&&Lighting.rectangleFalloff(l,edge.x,edge.y)<1);
+ const outside=local(0,130);assert.equal(Lighting.tokenLightPatch(l,{left:outside.x-5,top:outside.y-5,width:10,height:10}),null);
+ const patch=Lighting.tokenLightPatch(l,{left:edge.x-24,top:edge.y-24,width:48,height:48});
+ assert.match(patch.clip,/^polygon\(/);assert.match(patch.mask,/linear-gradient\(135deg.*linear-gradient\(225deg/);
+ assert.equal(patch.maskComposite,'intersect');
+ const inner=Lighting.tokenLightPatch(l,{left:230,top:230,width:20,height:20});assert.equal(inner.clip,null);assert.equal(inner.mask,null);
+});
+test('a cylindrical light rotates its outline and resize corner with the arrow',()=>{
  const l=cylindrical(),scale=.5;
  assert.deepEqual(Lighting.rectangleTip(l,scale),{x:348,y:240});
  assert.equal(Lighting.rectangleAim(l,{x:240,y:340}),90);
@@ -396,13 +413,15 @@ test('a cylindrical light rotates the arrow only and resizes from the opposite c
  assert.equal(Lighting.rectangleAim(l,{x:240,y:240}),0);
  assert.deepEqual(Lighting.rectangleResize(l,{x:384,y:288},48),{width:6,height:2});
  assert.deepEqual(Lighting.rectangleResize(l,{x:100,y:90000},48),{width:1,height:100});
- assert.deepEqual(Lighting.rectangleBounds({...l,direction:180},48),Lighting.rectangleBounds(l,48));
+ const rotated={...l,direction:90};assert.deepEqual(Lighting.rectangleBounds(rotated,48).corners,[{x:336,y:48},{x:336,y:432},{x:144,y:432},{x:144,y:48}]);
+ assert.deepEqual(Lighting.rectangleCorner(rotated,48),{x:144,y:432});
+ for(const direction of [45,90,123,180,270,359]){const r={...l,direction};assert.deepEqual(Lighting.rectangleResize(r,Lighting.rectanglePoint(r,144,48),48),{width:6,height:2});}
 });
 test('cylindrical lights project parallel shadows in the arrow direction, including at the editor center',()=>{
  const [l]=Lighting.prepare([cylindrical({direction:90,shadowHeight:0,shadowDynamicDefinition:true})],48);
  assert.equal(Lighting.hasDynamicDefinition(l),false);
  const part={fx:.5,fy:.9,hx:.5,hy:.1,referenceHeight:.8,left:0,right:1,top:0,bottom:1};
- const rects=[{left:132,top:200,width:40,height:40},{left:220,top:220,width:40,height:40},{left:324,top:220,width:40,height:40}];
+ const rects=[{left:210,top:120,width:40,height:40},{left:220,top:220,width:40,height:40},{left:252,top:310,width:40,height:40}];
  const casts=rects.map(r=>{const p=Lighting.shadowProjection(l,r);assert.ok(p);return Lighting.projectShadowPart(p,l,r,part);});
  for(const p of casts){assert.ok(Math.abs(p.a-1)<1e-9&&Math.abs(p.b)<1e-9&&Math.abs(p.c)<1e-9&&p.d<0);assert.equal(p.length,casts[0].length);}
  const [other]=Lighting.prepare([cylindrical({direction:270,shadowHeight:100})],48),r=rects[0],p=Lighting.projectShadowPart(Lighting.shadowProjection(other,r),other,r,part);
