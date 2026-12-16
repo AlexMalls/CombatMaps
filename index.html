@@ -1945,14 +1945,14 @@
   <script src="browser-preferences.js"></script>
   <script src="project-store.js"></script>
   <script src="realtime-project.js"></script>
-  <script src="shared-demonstrations.js?v=hybrid100"></script>
-  <script src="remote-demonstration-motion.js?v=hybrid100"></script>
+  <script src="shared-demonstrations.js?v=hybrid30b"></script>
+  <script src="remote-demonstration-motion.js?v=hybrid30b"></script>
   <script src="movement-requests.js"></script>
-  <script src="firebase-hybrid-config.js?v=hybrid100"></script>
-  <script src="firebase-live.js?v=hybrid100"></script>
-  <script src="firebase-requests.js?v=hybrid100"></script>
-  <script src="firebase-hybrid.js?v=hybrid100"></script>
-  <script src="firebase-project.js?v=hybrid100"></script>
+  <script src="firebase-hybrid-config.js?v=hybrid30b"></script>
+  <script src="firebase-live.js?v=hybrid30b"></script>
+  <script src="firebase-requests.js?v=hybrid30b"></script>
+  <script src="firebase-hybrid.js?v=hybrid30b"></script>
+  <script src="firebase-project.js?v=hybrid30b"></script>
   <script src="project-controller.js"></script>
   <script src="command-bar.js"></script>
   <script src="grid-area-tools.js"></script>
@@ -7698,7 +7698,7 @@
           ruler: ruler ? { start: { col: ruler.start.col, row: ruler.start.row }, end: { col: ruler.end.col, row: ruler.end.row } } : null, moves };
       }
       // Only remote highlight/ruler visuals are interpolated. Local tools and movement remain unchanged.
-      const remoteMotion = RemoteDemonstrationMotion.create({ duration: 100 });
+      const remoteMotion = RemoteDemonstrationMotion.create({ duration: 48, entryDuration: 112 });
       const remoteVisuals = new Map();
       const localToolLabels = document.createElement("div");
       sharedDemonstrationsLayer.append(localToolLabels);
@@ -7734,17 +7734,20 @@
         const visual = {group,cellLayer,guideLayer,labels,moveLayer,cells:new Map(),tools:new Map(),movesKey:""};
         remoteVisuals.set(id,visual); return visual;
       }
-      function syncRemoteCells(visual, cells, bounds) {
+      function syncRemoteCells(visual, cells, bounds, preview) {
         const wanted = new Map([...cells].filter(([,p])=>p.col>=bounds.minCol&&p.col<=bounds.maxCol&&p.row>=bounds.minRow&&p.row<=bounds.maxRow));
         let changes=0;
         for (const key of wanted.keys()) if (!visual.cells.has(key)||visual.cells.get(key).exiting) changes++;
         for (const [key,item] of visual.cells) if (!wanted.has(key)&&!item.exiting) changes++;
         // Avoid hundreds of simultaneous animations when a very large area changes.
         const animate = !reducedToolMotion() && changes <= 400;
-        function fade(item, from, to, done) {
+        // Reveal a whole incoming shape from its origin instead of flashing all cells at once.
+        const origin=preview?.start;
+        const radius=origin?Math.max(1,Math.hypot(preview.end.col-origin.col,preview.end.row-origin.row)):1;
+        function fade(item, from, to, done, delay=0) {
           item.animation?.cancel(); item.animation=null;
           if (!animate || typeof item.node.animate !== "function") { item.node.style.opacity=String(to); done?.(); return; }
-          const animation=item.node.animate([{opacity:from},{opacity:to}],{duration:100,easing:"linear",fill:"both"});
+          const animation=item.node.animate([{opacity:from},{opacity:to}],{duration:80,delay,easing:"ease-out",fill:"both"});
           item.animation=animation;
           animation.finished.then(()=>{
             if (item.animation!==animation) return;
@@ -7760,7 +7763,9 @@
           let item=visual.cells.get(key);
           if (item&&!item.exiting) continue;
           if (item) { const from=Number(getComputedStyle(item.node).opacity); item.exiting=false; fade(item,from,1); }
-          else { const node=createHighlightCell(p.col,p.row); item={node,exiting:false,animation:null};visual.cells.set(key,item);visual.cellLayer.append(node);fade(item,0,1); }
+          else { const node=createHighlightCell(p.col,p.row); item={node,exiting:false,animation:null};visual.cells.set(key,item);visual.cellLayer.append(node);
+            const delay=animate&&origin&&changes>1?Math.min(1,Math.hypot(p.col-origin.col,p.row-origin.row)/radius)*56:0;
+            fade(item,0,1,null,delay); }
         }
       }
       function syncRemoteLine(visual, kind, value, text, center, scale) {
@@ -7777,6 +7782,10 @@
           const line=remoteSvg("line",{class:kind==="ruler"?"ruler-layer__line":"grid-highlight-guide","data-active":"true"});
           const label=remoteSvg("text",{"text-anchor":"middle","dominant-baseline":"middle",class:"grid-highlight-value","data-active":"true"});
           if(kind==="ruler"){line.dataset.sharedRuler="true";line.style.stroke="var(--color-accent)";}
+          if(!reducedToolMotion()){
+            line.animate?.([{opacity:0},{opacity:1}],{duration:64});
+            label.animate?.([{opacity:0},{opacity:1}],{duration:96});
+          }
           visual.guideLayer.append(line,label);tool={line,label,identity};visual.tools.set(kind,tool);
         }
         const {line,label}=tool;
@@ -7818,7 +7827,7 @@
             previewArea = GridAreaTools.area(entry.preview.shape, entry.preview.start, entry.preview.end, bounds);
             previewArea.cells.forEach(p => { const key = `${p.col},${p.row}`; if (entry.preview.erase) cells.delete(key); else cells.set(key, p); });
           }
-          syncRemoteCells(visual,cells,bounds);
+          syncRemoteCells(visual,cells,bounds,entry.preview);
           visual.labels.replaceChildren();
           const author=entry.actorName;
           labelHighlightAreas(visual.labels, author, cells, occupied);
