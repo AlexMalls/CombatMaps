@@ -21,8 +21,8 @@
 .light-swatch{width:1.2rem;height:1.2rem;border-radius:50%;border:1px solid var(--color-border-hover)}
 .light-swatch[data-enabled="false"]{opacity:.3}
 .scene-light-overlay{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;mix-blend-mode:screen}
-.token__illumination{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;-webkit-mask-image:var(--light-image);mask-image:var(--light-image);-webkit-mask-size:contain;mask-size:contain;-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;mask-mode:alpha}
-[data-type="token"][data-lit="true"] .token__image{filter:brightness(var(--token-light-brightness,1)) drop-shadow(0 var(--token-native-shadow-offset,3px) var(--token-native-shadow-blur,3px) rgb(0 0 0 / 50%))}
+.token__illumination{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background-blend-mode:screen;-webkit-mask-image:var(--light-image);mask-image:var(--light-image);-webkit-mask-size:contain;mask-size:contain;-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;mask-mode:alpha}
+.token__light-patch{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen}
 .lighting-markers{position:absolute;inset:0;pointer-events:none;z-index:9}
 .light-marker{position:absolute;display:grid;place-items:center;width:32px;height:32px;min-height:0;padding:5px;border-radius:50%;background:var(--color-popup);color:var(--light-color,var(--color-accent));border:1px solid currentColor;transform:translate(-50%,-50%) scale(var(--light-marker-scale,1));transform-origin:center;pointer-events:auto;touch-action:none;cursor:grab}
 .light-marker[aria-pressed="true"]{outline:2px solid var(--color-highlight);outline-offset:2px}
