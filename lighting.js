@@ -41,6 +41,17 @@ function focalClip(l){const steps=Math.max(1,Math.ceil(l.aperture/5)),points=['5
 // Map-space polar coordinates: clockwise from the right, independent of camera zoom.
 function focalTip(l,cell){const a=radians(l.direction),reach=l.radius*cell;return {x:l.x+Math.cos(a)*reach,y:l.y+Math.sin(a)*reach};}
 function focalAim(l,p,cell){const dx=p.x-l.x,dy=p.y-l.y,d=Math.hypot(dx,dy);return {radius:clamp(Math.round(d/cell),1,MAX_RADIUS),direction:d<1e-6?l.direction:(Math.round(Math.atan2(dy,dx)*180/Math.PI)+360)%360};}
+// Softness handle travels along a half-radius arc, from the nominal side to the axis.
+function focalSoftnessPoint(l,cell,value=l.softness??DEFAULT_SOFTNESS){
+ const a=radians(l.direction-l.aperture/2*(1-clamp(value,0,100)/100)),reach=l.radius*cell/2;
+ return {x:l.x+Math.cos(a)*reach,y:l.y+Math.sin(a)*reach};
+}
+function focalSoftnessAt(l,p){
+ const dx=p.x-l.x,dy=p.y-l.y;if(Math.hypot(dx,dy)<1e-6)return l.softness??DEFAULT_SOFTNESS;
+ const angle=Math.atan2(dy,dx)*180/Math.PI,offset=((angle-l.direction+540)%360)-180;
+ return Math.round(clamp(1+offset/(l.aperture/2),0,1)*100);
+}
+function focalSoftnessTrack(l,cell){const a=focalSoftnessPoint(l,cell,0),b=focalSoftnessPoint(l,cell,100),r=l.radius*cell/2;return 'M '+a.x+' '+a.y+' A '+r+' '+r+' 0 0 1 '+b.x+' '+b.y;}
 function focalOutline(l,cell){
  const r=l.radius*cell,a=radians(l.direction-l.aperture/2),b=radians(l.direction+l.aperture/2);
  const start={x:l.x+r*Math.cos(a),y:l.y+r*Math.sin(a)},end={x:l.x+r*Math.cos(b),y:l.y+r*Math.sin(b)};
@@ -123,31 +134,41 @@ function create(o){
  const canEdit=()=>!loading&&o.canEdit(),getScene=()=>o.getScene(),lights=()=>getScene()?.lights||[];
  const current=()=>lights().find(l=>l.id===selected);
  const markerNodes=new Map(),tokenCache=new WeakMap(),focalNodes=new Map();
- const ns='http://www.w3.org/2000/svg',aimGuide=document.createElementNS(ns,'svg'),aimOutline=document.createElementNS(ns,'path'),aimAxis=document.createElementNS(ns,'line'),aimHandle=document.createElement('button');
- aimGuide.setAttribute('class','light-aim-guide');aimGuide.setAttribute('aria-hidden','true');aimGuide.setAttribute('focusable','false');aimGuide.append(aimOutline,aimAxis);
+ const ns='http://www.w3.org/2000/svg',aimGuide=document.createElementNS(ns,'svg'),aimOutline=document.createElementNS(ns,'path'),aimAxis=document.createElementNS(ns,'line'),softTrack=document.createElementNS(ns,'path'),aimHandle=document.createElement('button'),softHandle=document.createElement('button');
+ aimGuide.setAttribute('class','light-aim-guide');aimGuide.setAttribute('aria-hidden','true');aimGuide.setAttribute('focusable','false');softTrack.setAttribute('class','light-softness-track');aimGuide.append(aimOutline,aimAxis,softTrack);
  aimHandle.type='button';aimHandle.className='light-aim-handle';aimHandle.setAttribute('aria-label','Ajustar direção e alcance do cone');aimHandle.title='Arraste para girar ou ajustar o alcance. Setas esquerda/direita giram; cima/baixo alteram alcance.';
- aimHandle.hidden=true;aimGuide.style.display='none';markers.append(aimGuide,aimHandle);
- let aimDrag=null,aimKey='';
+ aimHandle.hidden=true;softHandle.type='button';softHandle.className='light-aim-handle light-softness-handle';softHandle.hidden=true;softHandle.title='Arraste para o centro para suavizar ou para a lateral para definir a borda.';softHandle.setAttribute('aria-label','Ajustar suavização da borda do cone');aimGuide.style.display='none';markers.append(aimGuide,aimHandle,softHandle);
+ let aimDrag=null,softDrag=null,aimKey='';
  function syncAimFields(l){radius.value=radiusNumber.value=String(l.radius);direction.value=directionNumber.value=String(l.direction);}
  function endAim(){const d=aimDrag;aimDrag=null;if(d&&aimHandle.hasPointerCapture?.(d.pointer))aimHandle.releasePointerCapture(d.pointer);}
  function aimAt(e){const d=aimDrag,l=current();if(!d||d.pointer!==e.pointerId||!canEdit()||o.isMoving()||l?.id!==d.id||l.type!=='focal'){endAim();return;}const p=o.toWorld(e.clientX,e.clientY);Object.assign(l,focalAim(l,{x:p.x+d.dx,y:p.y+d.dy},o.cell()));syncAimFields(l);schedule();}
- aimHandle.addEventListener('pointerdown',e=>{const l=current();if(!canEdit()||o.isMoving()||l?.type!=='focal'||e.button!==0||aimDrag)return;e.stopPropagation();e.preventDefault();const p=o.toWorld(e.clientX,e.clientY),tip=focalTip(l,o.cell());aimDrag={id:l.id,pointer:e.pointerId,dx:tip.x-p.x,dy:tip.y-p.y};aimHandle.setPointerCapture?.(e.pointerId);});
+ aimHandle.addEventListener('pointerdown',e=>{const l=current();if(!canEdit()||o.isMoving()||l?.type!=='focal'||e.button!==0||aimDrag||softDrag)return;e.stopPropagation();e.preventDefault();const p=o.toWorld(e.clientX,e.clientY),tip=focalTip(l,o.cell());aimDrag={id:l.id,pointer:e.pointerId,dx:tip.x-p.x,dy:tip.y-p.y};aimHandle.setPointerCapture?.(e.pointerId);});
  aimHandle.addEventListener('pointermove',e=>{if(aimDrag?.pointer!==e.pointerId)return;e.stopPropagation();e.preventDefault();aimAt(e);});
  aimHandle.addEventListener('pointerup',e=>{if(aimDrag?.pointer!==e.pointerId)return;e.stopPropagation();aimAt(e);endAim();});
  for(const event of ['pointercancel','lostpointercapture'])aimHandle.addEventListener(event,e=>{if(aimDrag?.pointer===e.pointerId)endAim();});
  aimHandle.addEventListener('click',e=>e.stopPropagation());
  aimHandle.addEventListener('keydown',e=>{const l=current();if(!canEdit()||o.isMoving()||l?.type!=='focal'||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();e.stopPropagation();if(e.key==='ArrowLeft'||e.key==='ArrowRight')l.direction=(l.direction+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?15:1)+360)%360;else l.radius=clamp(l.radius+(e.key==='ArrowUp'?1:-1),1,MAX_RADIUS);syncAimFields(l);schedule();});
+ function syncSoftness(l){if(softness&&softnessNumber)softness.value=softnessNumber.value=String(l.softness??DEFAULT_SOFTNESS);}
+ function endSoftness(){const d=softDrag;softDrag=null;if(d&&softHandle.hasPointerCapture?.(d.pointer))softHandle.releasePointerCapture(d.pointer);}
+ function softnessAt(e){const d=softDrag,l=current();if(!d||d.pointer!==e.pointerId||!canEdit()||o.isMoving()||l?.id!==d.id||l.type!=='focal'){endSoftness();return;}const p=o.toWorld(e.clientX,e.clientY);l.softness=focalSoftnessAt(l,{x:p.x+d.dx,y:p.y+d.dy});syncSoftness(l);schedule();}
+ softHandle.addEventListener('pointerdown',e=>{const l=current();if(!canEdit()||o.isMoving()||l?.type!=='focal'||e.button!==0||softDrag||aimDrag)return;e.stopPropagation();e.preventDefault();const p=o.toWorld(e.clientX,e.clientY),at=focalSoftnessPoint(l,o.cell());softDrag={id:l.id,pointer:e.pointerId,dx:at.x-p.x,dy:at.y-p.y};softHandle.setPointerCapture?.(e.pointerId);});
+ softHandle.addEventListener('pointermove',e=>{if(softDrag?.pointer!==e.pointerId)return;e.stopPropagation();e.preventDefault();softnessAt(e);});
+ softHandle.addEventListener('pointerup',e=>{if(softDrag?.pointer!==e.pointerId)return;e.stopPropagation();softnessAt(e);endSoftness();schedule();});
+ for(const event of ['pointercancel','lostpointercapture'])softHandle.addEventListener(event,e=>{if(softDrag?.pointer===e.pointerId){endSoftness();schedule();}});
+ softHandle.addEventListener('click',e=>e.stopPropagation());
+ softHandle.addEventListener('keydown',e=>{const l=current();if(!canEdit()||o.isMoving()||l?.type!=='focal'||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();e.stopPropagation();l.softness=e.key==='Home'?0:e.key==='End'?100:clamp((l.softness??DEFAULT_SOFTNESS)+(['ArrowRight','ArrowUp'].includes(e.key)?1:-1)*(e.shiftKey?10:1),0,100);syncSoftness(l);schedule();});
  function renderAim(){
   const l=current(),visible=canEdit()&&dock.dataset.open==='true'&&l?.type==='focal';
-  if(!visible){endAim();aimGuide.style.display='none';aimHandle.hidden=true;aimKey='';return;}
-  const cell=o.cell(),scale=o.scale(),tip=focalTip(l,cell),key=JSON.stringify([l.id,l.x,l.y,l.radius,l.direction,l.aperture,cell,scale,l.color]);
-  if(key===aimKey)return;aimKey=key;aimGuide.style.display='';aimHandle.hidden=false;
+  if(!visible){endAim();endSoftness();aimGuide.style.display='none';aimHandle.hidden=true;softHandle.hidden=true;aimKey='';return;}
+  const cell=o.cell(),scale=o.scale(),tip=focalTip(l,cell),key=JSON.stringify([l.id,l.x,l.y,l.radius,l.direction,l.aperture,l.softness??DEFAULT_SOFTNESS,cell,scale,l.color]);
+  if(key===aimKey)return;aimKey=key;aimGuide.style.display='';aimHandle.hidden=false;softHandle.hidden=false;
   aimOutline.setAttribute('d',focalOutline(l,cell));for(const [k,v] of [['x1',l.x],['y1',l.y],['x2',tip.x],['y2',tip.y]])aimAxis.setAttribute(k,v);
   aimGuide.style.setProperty('--light-color',l.color);aimHandle.style.setProperty('--light-color',l.color);
   aimHandle.style.left=tip.x+'px';aimHandle.style.top=tip.y+'px';aimHandle.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));
   aimHandle.setAttribute('aria-label','Ajustar cone: direção '+l.direction+' graus, alcance '+l.radius+' quadrados');
+  const at=focalSoftnessPoint(l,cell);softTrack.setAttribute('d',focalSoftnessTrack(l,cell));softHandle.style.left=at.x+'px';softHandle.style.top=at.y+'px';softHandle.style.setProperty('--light-color',l.color);softHandle.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));softHandle.setAttribute('aria-label','Ajustar suavização: '+(l.softness??DEFAULT_SOFTNESS)+'%');
  }
- function closeEditor(){endAim();selected=null;editor.hidden=true;editor.inert=true;}
+ function closeEditor(){endAim();endSoftness();selected=null;editor.hidden=true;editor.inert=true;}
  function showDock(open){
   dock.dataset.open=String(open);dock.inert=!open;tool.setAttribute('aria-expanded',String(open));tool.setAttribute('aria-pressed',String(open));
   if(!open){drag=null;paletteDrag=null;closeEditor();}
@@ -169,7 +190,7 @@ function create(o){
   if(l.type==='focal'&&Math.cos(radians(l.direction))>=0)x=p.x-rect.left-w-24;
   if(x+w>rect.width-12)x=p.x-rect.left-w-24;else if(x<8)x=p.x-rect.left+24;
   // Choose another side when the editor would cover the draggable endpoint.
-  if(l.type==='focal'){const tip=focalTip(l,o.cell()),q=o.toClient(tip.x,tip.y),tx=q.x-rect.left,ty=q.y-rect.top;const candidates=[[x,y],[p.x-rect.left-w-24,y],[p.x-rect.left+24,y],[p.x-rect.left-w/2,p.y-rect.top-h-24],[p.x-rect.left-w/2,p.y-rect.top+24]].map(([a,b])=>[clamp(a,8,Math.max(8,rect.width-w-8)),clamp(b,8,Math.max(8,rect.height-h-8))]);const free=candidates.find(([a,b])=>tx<a-20||tx>a+w+20||ty<b-20||ty>b+h+20);if(free)[x,y]=free;}
+  if(l.type==='focal'){const tip=focalTip(l,o.cell()),q=o.toClient(tip.x,tip.y),tx=q.x-rect.left,ty=q.y-rect.top;const candidates=[[x,y],[p.x-rect.left-w-24,y],[p.x-rect.left+24,y],[p.x-rect.left-w/2,p.y-rect.top-h-24],[p.x-rect.left-w/2,p.y-rect.top+24]].map(([a,b])=>[clamp(a,8,Math.max(8,rect.width-w-8)),clamp(b,8,Math.max(8,rect.height-h-8))]);const at=focalSoftnessPoint(l,o.cell()),v=o.toClient(at.x,at.y),sx=v.x-rect.left,sy=v.y-rect.top;const outside=(px,py,a,b)=>px<a-20||px>a+w+20||py<b-20||py>b+h+20;const free=candidates.find(([a,b])=>outside(tx,ty,a,b)&&outside(sx,sy,a,b))||candidates.find(([a,b])=>outside(sx,sy,a,b));if(free)[x,y]=free;}
   editor.style.left=clamp(x,8,Math.max(8,rect.width-w-8))+'px';
   editor.style.top=clamp(y,8,Math.max(8,rect.height-h-8))+'px';
  }
@@ -246,7 +267,7 @@ function create(o){
    }
   }
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
-  renderMarkers(items);renderAim();if(!editor.hidden&&!aimDrag)positionEditor();
+  renderMarkers(items);renderAim();if(!editor.hidden&&!aimDrag&&!softDrag)positionEditor();
   if(!activeLights.length){for(const token of lit)clearToken(token);return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera();
   const all=o.tokens(),updates=[];let moving=false;
@@ -280,8 +301,8 @@ function create(o){
  by('light-close').addEventListener('click',()=>{closeEditor();markerKey=listKey='';schedule();});
  by('light-remove').addEventListener('click',()=>{if(!canEdit()||!current())return;const scene=getScene();scene.lights=scene.lights.filter(l=>l.id!==selected);closeEditor();schedule();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&canEdit()&&(selected||dockSwitch.requested('lights'))){if(selected){closeEditor();markerKey=listKey='';schedule();}else dockSwitch.request('lights',false);e.preventDefault();e.stopImmediatePropagation();}},true);
- window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();schedule();});
+ window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);
