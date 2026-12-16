@@ -228,3 +228,21 @@ test('on-map softness handle round trips the slider value across all directions 
  assert.equal(Lighting.focalSoftnessAt(l,{x:100,y:20}),100);
  assert.match(Lighting.focalSoftnessTrack(l,48),/ A 144 144 0 0 1 /);
 });
+
+test('lighting card position is fixed independently of source motion and cone rotation, except viewport clamping',()=>{
+ const bounds={width:1200,height:800},w=256,h=600;
+ const initial=Lighting.initialEditorPosition({x:600,y:400},bounds,w,h);
+ assert.deepEqual(initial,{x:628,y:100});
+ const manual={x:80,y:120};
+ assert.deepEqual(Lighting.clampEditorPosition(manual,bounds,w,h),manual);
+ const before=Lighting.editorLinkEndpoints({x:600,y:400},manual,w,h);
+ const after=Lighting.editorLinkEndpoints({x:900,y:200},manual,w,h);
+ assert.equal(before.x2,after.x2);assert.equal(before.y2,after.y2);assert.notEqual(before.x1,after.x1);
+ assert.ok(Math.abs(Math.hypot(after.x1-900,after.y1-200)-18)<1e-8);
+ assert.deepEqual(Lighting.clampEditorPosition({x:900,y:300},{width:800,height:700},w,h),{x:536,y:92});
+ assert.deepEqual(Lighting.initialEditorPosition({x:1150,y:400},bounds,w,h),{x:866,y:100});
+});
+test('lighting card link remains finite even when the light is directly beneath the card',()=>{
+ const p={x:100,y:100},w=200,h=100,anchor={x:200,y:150};
+ assert.deepEqual(Lighting.editorLinkEndpoints(anchor,p,w,h),{x1:200,y1:150,x2:200,y2:150});
+});
