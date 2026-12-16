@@ -2,8 +2,9 @@
 async function runTests(FirebaseLive,SharedDemonstrations){
   const assert=(condition,message)=>{if(!condition)throw Error(message);};
   const interval=FirebaseLive.SYNC_INTERVAL_MS;
-  assert(interval===100,'RTDB target interval is 100 ms');
+  assert(interval===30,'RTDB target interval is 30 ms');
   const db={}, watchers=[], disconnects=new Map(), operations=[], timers=new Map();
+  let hold=null;
   let counter=0,now=0,tid=0;
   const clone=v=>v==null?null:JSON.parse(JSON.stringify(v));
   const get=path=>path.split('/').filter(Boolean).reduce((v,k)=>v?.[k],db);
@@ -18,7 +19,7 @@ async function runTests(FirebaseLive,SharedDemonstrations){
     return {ref:(_,path)=>path,push:path=>path+'/'+(++counter),onDisconnect:path=>({remove:async()=>{disconnects.set(path,owner);record('onDisconnect',path,null);}}),
       onValue(path,callback){const w={owner,path,callback};watchers.push(w);callback({val:()=>path==='.info/connected'?true:clone(get(path))});return()=>{const i=watchers.indexOf(w);if(i>=0)watchers.splice(i,1);};},
       async set(path,v){record('set',path,v);put(path,v);notify();},
-      async update(path,v){record('update',path,v);for(const [k,x] of Object.entries(v))put(path+'/'+k,x);notify();},
+      async update(path,v){record('update',path,v);for(const [k,x] of Object.entries(v))put(path+'/'+k,x);notify();if(hold)await hold;},
       async remove(path){record('remove',path,null);put(path,null);notify();}
     };
   }
@@ -41,13 +42,22 @@ async function runTests(FirebaseLive,SharedDemonstrations){
   assert(change.kind==='update'&&Object.keys(change.value).length===1&&change.value['annotation/cells/2,0']===true,'coalesced one-cell delta');
   const lastWrite=operations.length;
   players[0].publish({...base,cells:[[0,0],[3,0]]});await advance(10);
-  assert(operations.length===lastWrite,'no write before 100 ms');
+  assert(operations.length===lastWrite,'no write before 30 ms');
   players[0].publish({...base,cells:[[0,0],[4,0]]});await advance(interval-11);
-  assert(operations.length===lastWrite,'no write at 99 ms');
+  assert(operations.length===lastWrite,'no write at 29 ms');
   await advance(1);
-  assert(operations.length===lastWrite+1,'one write at 100 ms');
+  assert(operations.length===lastWrite+1,'one write at 30 ms');
   assert(operations.at(-1).at-change.at===interval,'precise throttle');
   assert(operations.at(-1).value['annotation/cells/4,0']===true&&!('annotation/cells/3,0' in operations.at(-1).value),'coalesced latest frame');
+  let release;
+  hold=new Promise(resolve=>{release=resolve;});
+  const queued=operations.length;
+  for(let x=5;x<=10;x++){
+    players[0].publish({...base,cells:[[0,0],[x,0]]});await advance(interval);
+  }
+  assert(operations.length===queued+4,'bound writes while acknowledgements are delayed');
+  hold=null;release();await advance(0);
+  assert(operations.length===queued+5&&operations.at(-1).value['annotation/cells/10,0'],'flush newest position after backlog');
   const disconnect=(uid)=>{for(const w of watchers)if(w.owner===uid&&w.path==='.info/connected')w.callback({val:()=>false});for(const [path,owner] of [...disconnects])if(owner===uid){put(path,null);disconnects.delete(path);}notify();};
   disconnect('p1');await advance(0);
   assert(!states.master.players['p1:tab-p1']&&!states.master.demonstrations['tab-p1'],'disconnect clears presence and annotation');
