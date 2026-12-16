@@ -19,7 +19,7 @@ test('copy snapshots health, status and geometry independently of source mutatio
 test('group paste undo and redo are atomic, including an occupied redo rejection',()=>{
  const a={dataset:{},isConnected:true,remove(){this.isConnected=false}},b={dataset:{},isConnected:true,remove(){this.isConnected=false}};
  const entry={kind:'spawn-group',items:[{token:a,cell:{col:1,row:1,size:1}},{token:b,cell:{col:2,row:1,size:1}}]};let free=true;
- const c=vm.createContext({state:{isMoving:false},hasPriorityTool:()=>false,movementHistory:[entry],movementRedoHistory:[],tokens:[a,b],cancelWorkspaceGestures(){},deselectToken(){},closeTokenStatus(){},cancelTokenDeath(){},updateAllTokens(){},updateMovementHistoryUI(){},canPlaceTokenFootprint:()=>free,workspaceLayers:{append(t){t.isConnected=true}},debugLog(){}});
+ const c=vm.createContext({canEditTokenLife:()=>true,state:{isMoving:false},hasPriorityTool:()=>false,movementHistory:[entry],movementRedoHistory:[],tokens:[a,b],cancelWorkspaceGestures(){},deselectToken(){},closeTokenStatus(){},cancelTokenDeath(){},updateAllTokens(){},updateMovementHistoryUI(){},canPlaceTokenFootprint:()=>free,workspaceLayers:{append(t){t.isConnected=true}},debugLog(){}});
  vm.runInContext(source('undoLastMovement')+'\n'+source('redoLastMovement'),c);assert.equal(c.undoLastMovement(),true);assert.equal(c.tokens.length,0);assert.equal(c.movementRedoHistory.length,1);free=false;assert.equal(c.redoLastMovement(),false);assert.equal(c.tokens.length,0);free=true;assert.equal(c.redoLastMovement(),true);assert.equal(c.tokens.length,2);assert.equal(c.tokens[0],a);assert.equal(c.tokens[1],b);
 });
 
