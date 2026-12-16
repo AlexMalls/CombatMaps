@@ -900,6 +900,13 @@
       mask-size: auto 100%;
       animation: movement-guide-flow 560ms linear infinite;
     }
+    .mass-movement-guides { position:absolute; inset:0; width:100%; height:100%; overflow:hidden; pointer-events:none; }
+    .mass-movement-guides path { fill:none; stroke:var(--color-move-target); stroke-width:2.5; stroke-linecap:round; stroke-dasharray:7 5; vector-effect:non-scaling-stroke; }
+    .mass-movement-guides text { fill:var(--color-move-target); text-anchor:middle; dominant-baseline:middle; font-family:var(--font-interface); font-weight:600; }
+    .movement-guides[data-invalid="true"] .mass-movement-guides path { stroke:var(--color-move-target-invalid); }
+    [data-mass-selection="true"] [data-type="token"][data-selected="true"]::after { box-shadow:none; transition:none; }
+    [data-mass-selection="true"] [data-type="token"][data-selected="true"]::before { text-shadow:none; transition:none; }
+    [data-mass-selection="true"] .grid-point-marker { box-shadow:none; text-shadow:none; }
     @keyframes movement-guide-flow {
       from { -webkit-mask-position: 0 0; mask-position: 0 0; }
       to { -webkit-mask-position: 0.85rem 0; mask-position: 0.85rem 0; }
@@ -5048,10 +5055,14 @@
       }
 
       function updateTokenSelectionNumbers() {
-        tokens.forEach(token => token.removeAttribute("data-selection-number"));
-        getSelectionReferenceOrder().forEach((token, index) => {
-          token.dataset.selectionNumber = String(index + 1);
-        });
+        const order = getSelectionReferenceOrder();
+        const numbers = new Map(order.map((token,index)=>[token,String(index+1)]));
+        for (const token of tokens) {
+          const number=numbers.get(token);
+          if(number!==undefined){if(token.dataset.selectionNumber!==number)token.dataset.selectionNumber=number;}
+          else if(token.dataset.selectionNumber!==undefined)token.removeAttribute("data-selection-number");
+        }
+        workspaceLayers.dataset.massSelection=String(order.length>=48);
       }
 
       // O índice pertence à seleção, não à posição compactada da lista de destinos.
@@ -5076,7 +5087,7 @@
         const origin = getGridOrigin(cell);
         const footprint = tokenSize * cell;
         const numberSize = Math.max(10, Math.min(22, footprint * 0.28));
-        element.textContent = String(number);
+        if (element.textContent !== String(number)) element.textContent = String(number);
         element.style.left = `${origin.x + col * cell}px`;
         element.style.top = `${origin.y + row * cell}px`;
         element.style.width = `${footprint}px`;
@@ -5216,52 +5227,68 @@
         const scale = getCameraScale(); label.style.fontSize = `calc(var(--ruler-label-size) / ${scale})`;
         const start = { x: from.centerX * scale + state.cameraX, y: from.centerY * scale + state.cameraY };
         const end = { x: to.centerX * scale + state.cameraX, y: to.centerY * scale + state.cameraY };
-        const position = getRulerLabelPosition(start, end, label.offsetWidth * scale, label.offsetHeight * scale);
+        const position = getRulerLabelPosition(start, end, label.textContent.length * 9, 18);
         label.style.left = `${(position.x - state.cameraX) / scale}px`; label.style.top = `${(position.y - state.cameraY) / scale}px`;
         return label;
       }
 
+      // One SVG path for the entire formation, with all distances preserved.
+      function renderMassMovementGuides(host,moves) {
+        const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+        svg.setAttribute("class","mass-movement-guides");
+        svg.setAttribute("aria-hidden","true");
+        const path=document.createElementNS(svg.namespaceURI,"path");
+        const segments=[],scale=getCameraScale();
+        svg.append(path);
+        for(const {from,to} of moves){
+          const a=getGridFootprintRect(from.col,from.row,from.size),b=getGridFootprintRect(to.col,to.row,to.size);
+          const start=getRectEdgePointToward(a,b.centerX,b.centerY),end=getRectEdgePointToward(b,a.centerX,a.centerY);
+          if(Math.hypot(end.x-start.x,end.y-start.y)>=6)segments.push("M"+start.x+" "+start.y+"L"+end.x+" "+end.y);
+          const text=rulerNumberFormat.format(Math.max(Math.abs(to.col-from.col),Math.abs(to.row-from.row)));
+          const pos=getRulerLabelPosition({x:a.centerX,y:a.centerY},{x:b.centerX,y:b.centerY},text.length*9/scale,18/scale,12/scale);
+          const label=document.createElementNS(svg.namespaceURI,"text");
+          label.setAttribute("x",pos.x);label.setAttribute("y",pos.y);
+          label.setAttribute("font-size",15/scale);label.textContent=text;svg.append(label);
+        }
+        path.setAttribute("d",segments.join(" "));
+        host.append(svg);
+      }
+
       function renderMovementGuides() {
-        movementGuidesLayer.textContent = "";
-        const selectedTokens = getSelectionReferenceOrder();
-        const guideCount = selectedTokens.length;
-        for (let index = 0; index < guideCount; index += 1) {
-          const token = selectedTokens[index];
-          const marker = getGridPointForSelectionIndex(index);
-          if (!token || !marker) continue;
-
-          const tokenState = getTokenGridState(token);
-          const sourceRect = getGridFootprintRect(tokenState.col, tokenState.row, tokenState.size);
-          const targetRect = getGridFootprintRect(marker.col, marker.row, marker.size);
-          appendMovementDistanceLabel(movementGuidesLayer, tokenState, marker);
-          const start = getRectEdgePointToward(sourceRect, targetRect.centerX, targetRect.centerY);
-          const end = getRectEdgePointToward(targetRect, sourceRect.centerX, sourceRect.centerY);
-          const dx = end.x - start.x;
-          const dy = end.y - start.y;
-          const length = Math.hypot(dx, dy);
-          if (length < 6) continue;
-
-          const guide = document.createElement("span");
-          guide.className = "movement-guide";
-          guide.style.left = `${start.x}px`;
-          guide.style.top = `${start.y}px`;
-          guide.style.width = `${length}px`;
-          guide.style.transform = `translateY(-50%) rotate(${Math.atan2(dy, dx)}rad)`;
+        const order=getSelectionReferenceOrder();
+        const moves=gridPointMarkers.flatMap((marker,index)=>{
+          const token=order[marker.selectionIndex??index];
+          return token?[{from:getTokenGridState(token),to:marker}]:[];
+        });
+        const origin=getGridOrigin(),scale=getCameraScale();
+        const key=JSON.stringify([state.size,origin,scale,moves.map(({from,to})=>[from.col,from.row,from.size,to.col,to.row,to.size])]);
+        if(movementGuidesLayer.dataset.renderKey===key)return;
+        movementGuidesLayer.dataset.renderKey=key;
+        movementGuidesLayer.textContent="";
+        if(moves.length>=48){renderMassMovementGuides(movementGuidesLayer,moves);return;}
+        for(const {from,to} of moves){
+          appendMovementDistanceLabel(movementGuidesLayer,from,to);
+          const sourceRect=getGridFootprintRect(from.col,from.row,from.size),targetRect=getGridFootprintRect(to.col,to.row,to.size);
+          const start=getRectEdgePointToward(sourceRect,targetRect.centerX,targetRect.centerY),end=getRectEdgePointToward(targetRect,sourceRect.centerX,sourceRect.centerY);
+          const dx=end.x-start.x,dy=end.y-start.y,length=Math.hypot(dx,dy);
+          if(length<6)continue;
+          const guide=document.createElement("span");guide.className="movement-guide";
+          Object.assign(guide.style,{left:start.x+"px",top:start.y+"px",width:length+"px",transform:"translateY(-50%) rotate("+Math.atan2(dy,dx)+"rad)"});
           movementGuidesLayer.append(guide);
         }
       }
 
       function updateGridPointMarkers() {
-        trimGridPointsToSelection();
-        gridPointMarkers.forEach((marker, index) => {
-          const selectionIndex = marker.selectionIndex ?? index;
-          const tokenSize = getGridPointTokenSize(selectionIndex);
-          if (tokenSize === null) return;
-          marker.size = tokenSize;
-          setGridPointMarkerGeometry(marker.element, marker.col, marker.row, tokenSize, selectionIndex + 1);
+        const order=getSelectionReferenceOrder();
+        while(gridPointMarkers.length>order.length)gridPointMarkers.pop().element.remove();
+        gridPointMarkers.forEach((marker,index)=>{
+          const selectionIndex=marker.selectionIndex??index,token=order[selectionIndex];
+          if(!token)return;
+          marker.size=getTokenGridState(token).size;
+          setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1);
         });
         renderMovementGuides();
-        if (!tokenActionMenu.hidden) syncTokenActionMenu();
+        if(!tokenActionMenu.hidden)syncTokenActionMenu();
       }
 
       function updateAllTokens() {
@@ -5281,8 +5308,10 @@
       }
 
       function setTokenSelected(token, selected) {
-        token.dataset.selected = String(Boolean(selected));
-        token.setAttribute("aria-pressed", String(Boolean(selected)));
+        const value=String(Boolean(selected));
+        if(token.dataset.selected===value)return;
+        token.dataset.selected=value;
+        token.setAttribute("aria-pressed",value);
       }
 
       function setGridPointMarkerList(nextMarkers) {
@@ -5291,19 +5320,11 @@
 
       function reconcileSelectionArtifacts(previousOrder, nextOrder) {
         if ((previousOrder.length || nextOrder.length) && typeof commandBar !== "undefined") commandBar?.followMap?.(nextOrder);
-        const markerByToken = new Map();
-        previousOrder.forEach((token, index) => {
-          const marker = getGridPointForSelectionIndex(index);
-          if (marker) markerByToken.set(token, marker);
-        });
-        const nextMarkerList = [];
-        nextOrder.forEach((token, index) => {
-          const marker = markerByToken.get(token);
-          if (marker) { marker.selectionIndex = index; nextMarkerList.push(marker); }
-        });
-        markerByToken.forEach(marker => {
-          if (!nextMarkerList.includes(marker)) marker.element.remove();
-        });
+        const markerByToken=new Map();
+        gridPointMarkers.forEach((marker,index)=>{const token=previousOrder[marker.selectionIndex??index];if(token)markerByToken.set(token,marker);});
+        const nextMarkerList=[];
+        nextOrder.forEach((token,index)=>{const marker=markerByToken.get(token);if(marker){marker.selectionIndex=index;nextMarkerList.push(marker);markerByToken.delete(token);}});
+        markerByToken.forEach(marker=>marker.element.remove());
         setGridPointMarkerList(nextMarkerList);
       }
 
@@ -5345,7 +5366,8 @@
         const selected = new Set(selectedTokens);
         tokens.forEach(token => setTokenSelected(token, selected.has(token)));
         const preserved = previousOrder.filter(token => selected.has(token));
-        const appended = sortTokensLeftToRight(selectedTokens.filter(token => !preserved.includes(token)));
+        const preservedSet = new Set(preserved);
+        const appended = sortTokensLeftToRight(selectedTokens.filter(token => !preservedSet.has(token)));
         const nextOrder = preserved.concat(appended);
         state.selectionOrder = nextOrder;
         reconcileSelectionArtifacts(previousOrder, nextOrder);
@@ -5369,13 +5391,16 @@
       }
 
       function canExecuteMoveSelection() {
-        const selectedTokens = getSelectedTokensInNumberOrder();
-        if (!selectedTokens.length || gridPointMarkers.length !== selectedTokens.length ||
-            selectedTokens.some((token, index) => !getGridPointForSelectionIndex(index))) return false;
-        const selectedSet = new Set(selectedTokens);
-        return gridPointMarkers.every((marker, index) => tokenFits(marker.col, marker.row, marker.size) &&
-          !footprintOverlapsUnselectedToken(marker, selectedSet) &&
-          !gridPointMarkers.slice(0, index).some(other => gridFootprintsOverlap(marker, other)));
+        const selectedTokens=getSelectedTokensInNumberOrder();
+        if(!selectedTokens.length||gridPointMarkers.length!==selectedTokens.length)return false;
+        const indices=new Set(gridPointMarkers.map((marker,index)=>marker.selectionIndex??index));
+        if(indices.size!==selectedTokens.length||selectedTokens.some((_,index)=>!indices.has(index)))return false;
+        const occupied=buildMovementOccupancy(new Set(selectedTokens));
+        for(const marker of gridPointMarkers){
+          if(!tokenFits(marker.col,marker.row,marker.size)||occupied.overlaps(marker))return false;
+          occupied.add(marker);
+        }
+        return true;
       }
 
       function syncTokenActionMenu() {
@@ -5498,7 +5523,8 @@
         // recebem um destino, novos cliques não criam números extras.
         const existing = getGridPointMarkerAtClient(clientX, clientY);
         if (existing) { removeGridPointById(existing.id); return null; }
-        const markerIndex = selectedTokens.findIndex((token, index) => !getGridPointForSelectionIndex(index));
+        const assigned=new Set(gridPointMarkers.map((marker,index)=>marker.selectionIndex??index));
+        const markerIndex=selectedTokens.findIndex((_,index)=>!assigned.has(index));
         if (markerIndex < 0) {
           debugLog("grid", "destino ignorado: todos os tokens já possuem destino", { selected: selectedTokens.length, destinations: gridPointMarkers.length });
           return null;
@@ -5586,14 +5612,8 @@
         debugLog("move", "movimento iniciado", { tokens: getSelectedTokensInNumberOrder().length });
         closeTokenActionMenu();
         const selectedTokens = getSelectedTokensInNumberOrder();
-        const plan = selectedTokens.map((token, index) => ({
-          token,
-          target: {
-            col: getGridPointForSelectionIndex(index).col,
-            row: getGridPointForSelectionIndex(index).row,
-            size: getGridPointForSelectionIndex(index).size
-          }
-        }));
+        const markers=new Map(gridPointMarkers.map((marker,index)=>[marker.selectionIndex??index,marker]));
+        const plan=selectedTokens.map((token,index)=>{const {col,row,size}=markers.get(index);return {token,target:{col,row,size}};});
         if (!isMasterMode()) { submitPlayerMovement(selectedTokens); return; }
         const duration = 600;
         recordMovementHistory(plan);
@@ -5869,27 +5889,38 @@
       }
 
       function replaceGridPointMarkersFromData(markerData, { invalid = false } = {}) {
-        while (gridPointMarkers.length) gridPointMarkers.pop().element.remove();
-        markerData.forEach((data, index) => {
-          const element = document.createElement("span");
-          element.className = `grid-point-marker${invalid ? " grid-point-marker--formation-invalid" : ""}`;
-          const marker = {
-            id: nextGridPointId++,
-            groupId: data.groupId,
-            selectionIndex: data.selectionIndex ?? index,
-            col: data.col,
-            row: data.row,
-            size: data.size,
-            element
-          };
-          element.dataset.gridPointId = String(marker.id);
-          gridPointMarkersLayer.append(element);
-          gridPointMarkers.push(marker);
-          setGridPointMarkerGeometry(element, marker.col, marker.row, marker.size, marker.selectionIndex + 1);
+        syncGridPointMarkerData(markerData,0,invalid);
+      }
+
+      // Reuse the same destination nodes throughout a drag; only changed cells are written.
+      function syncGridPointMarkerData(data,baseCount,invalid) {
+        const old=gridPointMarkers.slice(baseCount),byIndex=new Map(old.map((marker,index)=>[marker.selectionIndex??(baseCount+index),marker]));
+        const next=[];
+        data.forEach((value,index)=>{
+          const selectionIndex=value.selectionIndex??(baseCount+index);
+          let marker=byIndex.get(selectionIndex);
+          if(marker&&marker.groupId!==value.groupId)marker=null;
+          if(marker)byIndex.delete(selectionIndex);
+          else{
+            const element=document.createElement("span");
+            marker={id:nextGridPointId++,selectionIndex,groupId:value.groupId,element};
+            element.dataset.gridPointId=String(marker.id);
+            gridPointMarkersLayer.append(element);
+          }
+          const className="grid-point-marker"+(invalid?" grid-point-marker--formation-invalid":"");
+          if(marker.element.className!==className)marker.element.className=className;
+          if(marker.col!==value.col||marker.row!==value.row||marker.size!==value.size||marker.selectionIndex!==selectionIndex){
+            Object.assign(marker,{col:value.col,row:value.row,size:value.size,selectionIndex});
+            delete marker.requestId;
+            setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1);
+          }
+          next.push(marker);
         });
-        movementGuidesLayer.dataset.invalid = String(Boolean(invalid));
+        byIndex.forEach(marker=>marker.element.remove());
+        gridPointMarkers.splice(baseCount,gridPointMarkers.length-baseCount,...next);
+        if(movementGuidesLayer.dataset.invalid!==String(Boolean(invalid)))movementGuidesLayer.dataset.invalid=String(Boolean(invalid));
         renderMovementGuides();
-        if (!tokenActionMenu.hidden) syncTokenActionMenu();
+        if(!tokenActionMenu.hidden)syncTokenActionMenu();
       }
 
       function buildBlockProjection(session, clientX, clientY) {
@@ -5917,17 +5948,11 @@
           };
         });
         const selectedSet = new Set(session.tokens);
-        let invalid = candidates.some(candidate =>
-          !tokenFits(candidate.col, candidate.row, candidate.size) ||
-          footprintOverlapsUnselectedToken(candidate, selectedSet)
-        );
-        for (let index = 0; index < candidates.length && !invalid; index += 1) {
-          for (let other = index + 1; other < candidates.length; other += 1) {
-            if (gridFootprintsOverlap(candidates[index], candidates[other])) {
-              invalid = true;
-              break;
-            }
-          }
+        const occupied=buildMovementOccupancy(selectedSet);
+        let invalid=false;
+        for(const candidate of candidates){
+          if(!tokenFits(candidate.col,candidate.row,candidate.size)||occupied.overlaps(candidate)){invalid=true;break;}
+          occupied.add(candidate);
         }
         return { candidates, invalid, deltaCol, deltaRow };
       }
@@ -6160,6 +6185,17 @@
         };
       }
 
+      // Integer grid footprints: one lookup per occupied cell, not per token pair.
+      function createMovementOccupancy() {
+        const cells=new Set();
+        const visit=(p,fn)=>{for(let y=p.row;y<p.row+p.size;y++)for(let x=p.col;x<p.col+p.size;x++)if(fn(x+","+y))return true;return false;};
+        return {add:p=>visit(p,key=>{cells.add(key);return false;}),overlaps:p=>visit(p,key=>cells.has(key))};
+      }
+      function buildMovementOccupancy(selectedSet) {
+        const occupied=createMovementOccupancy();
+        for(const token of tokens)if(!selectedSet.has(token)&&getTokenInfo(token)?.life>0)occupied.add(getTokenGridState(token));
+        return occupied;
+      }
       function footprintOverlapsUnselectedToken(footprint, selectedSet) {
         return tokens.some(token => {
           if (selectedSet.has(token) || getTokenInfo(token)?.life <= 0) return false;
@@ -6173,29 +6209,9 @@
         }
       }
 
-      function setFormationMarkers(session, candidates, invalid) {
-        const baseCount = session.baseCount;
-        removeFormationPreviewMarkers(baseCount);
-        candidates.forEach((candidate, index) => {
-          const element = document.createElement("span");
-          element.className = `grid-point-marker${invalid ? " grid-point-marker--formation-invalid" : ""}`;
-          const marker = {
-            id: nextGridPointId++,
-            groupId: session.groupId,
-            selectionIndex: session.selectedTokens.indexOf(session.pendingTokens[index]),
-            col: candidate.col,
-            row: candidate.row,
-            size: candidate.size,
-            element
-          };
-          element.dataset.gridPointId = String(marker.id);
-          gridPointMarkersLayer.append(element);
-          gridPointMarkers.push(marker);
-          setGridPointMarkerGeometry(element, marker.col, marker.row, marker.size, marker.selectionIndex + 1);
-        });
-        movementGuidesLayer.dataset.invalid = String(Boolean(invalid));
-        renderMovementGuides();
-        if (!tokenActionMenu.hidden) syncTokenActionMenu();
+      function setFormationMarkers(session,candidates,invalid) {
+        const indices=new Map(session.selectedTokens.map((token,index)=>[token,index]));
+        syncGridPointMarkerData(candidates.map((candidate,index)=>({...candidate,groupId:session.groupId,selectionIndex:indices.get(session.pendingTokens[index])})),session.baseCount,invalid);
       }
 
       function getFormationRequestedCount(session, clientX, clientY) {
@@ -6217,10 +6233,11 @@
         const firstSize = getTokenGridState(pendingTokens[0]).size;
         const first = getGridCellAtClient(session.startX, session.startY, firstSize);
         const candidates = [first];
-        const establishedDestinations = gridPointMarkers.slice(0, session.baseCount);
-        let invalid = !tokenFits(first.col, first.row, first.size) ||
-          footprintOverlapsUnselectedToken(first, selectedSet) ||
-          establishedDestinations.some(marker => gridFootprintsOverlap(first, marker));
+        const establishedDestinations=gridPointMarkers.slice(0,session.baseCount);
+        const occupied=buildMovementOccupancy(selectedSet), formation=createMovementOccupancy();
+        establishedDestinations.forEach(p=>formation.add(p));
+        let invalid=!tokenFits(first.col,first.row,first.size)||occupied.overlaps(first)||formation.overlaps(first);
+        formation.add(first);
 
         const dx = clientX - session.startX;
         const dy = clientY - session.startY;
@@ -6244,6 +6261,7 @@
           const firstClearTravel = Math.min(exitX, exitY);
           const maxSearch = Math.max(firstClearTravel + 12, (previous.size + size + requestedCount) * 6);
 
+          let lastCandidateKey="";
           for (let travel = firstClearTravel; travel <= maxSearch; travel += 0.125) {
             const centerX = previousCenterX + unitX * travel;
             const centerY = previousCenterY + unitY * travel;
@@ -6253,9 +6271,10 @@
               size
             };
             fallback = candidate;
-            const overlapsFormation = candidates.some(existing => gridFootprintsOverlap(candidate, existing));
-            const overlapsEstablished = establishedDestinations.some(marker => gridFootprintsOverlap(candidate, marker));
-            if (overlapsFormation || overlapsEstablished) continue;
+            const candidateKey=candidate.col+","+candidate.row;
+            if(candidateKey===lastCandidateKey)continue;
+            lastCandidateKey=candidateKey;
+            if(formation.overlaps(candidate))continue;
             if (!tokenFits(candidate.col, candidate.row, candidate.size)) continue;
             chosen = candidate;
             break;
@@ -6268,9 +6287,8 @@
           };
           candidates.push(candidate);
           if (!chosen || !tokenFits(candidate.col, candidate.row, candidate.size)) invalid = true;
-          if (candidates.slice(0, -1).some(existing => gridFootprintsOverlap(candidate, existing))) invalid = true;
-          if (establishedDestinations.some(marker => gridFootprintsOverlap(candidate, marker))) invalid = true;
-          if (footprintOverlapsUnselectedToken(candidate, selectedSet)) invalid = true;
+          if(formation.overlaps(candidate)||occupied.overlaps(candidate))invalid=true;
+          formation.add(candidate);
         }
         return { candidates, invalid };
       }
@@ -6292,7 +6310,8 @@
         if (state.open || state.appSettingsOpen || !tokenActionMenu.hidden) return false;
         const selectedTokens = getSelectedTokensInNumberOrder();
         const baseCount = Math.min(gridPointMarkers.length, selectedTokens.length);
-        const pendingTokens = selectedTokens.filter((token, index) => !getGridPointForSelectionIndex(index));
+        const assigned=new Set(gridPointMarkers.map((marker,index)=>marker.selectionIndex??index));
+        const pendingTokens=selectedTokens.filter((_,index)=>!assigned.has(index));
         if (!pendingTokens.length) return false;
         debugLog("formation", "formação por segurar iniciada", {
           pointerType: candidate.pointerType,
@@ -8039,12 +8058,14 @@
           for (const move of entry.moves) {
             const marker = document.createElement("span"); marker.className = "grid-point-marker"; marker.dataset.sharedMove = move.id;
             setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); visual.moveLayer.append(marker);
+            if(entry.moves.length>=48)continue;
             appendMovementDistanceLabel(visual.moveLayer, move.from, move.to);
             const source = getGridFootprintRect(move.from.col, move.from.row, move.from.size), target = getGridFootprintRect(move.to.col, move.to.row, move.to.size);
             const start = getRectEdgePointToward(source, target.centerX, target.centerY), end = getRectEdgePointToward(target, source.centerX, source.centerY);
             const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
             if (length >= 6) { const guide = document.createElement("span"); guide.className = "movement-guide"; Object.assign(guide.style, { left: `${start.x}px`, top: `${start.y}px`, width: `${length}px`, transform: `translateY(-50%) rotate(${Math.atan2(dy, dx)}rad)` }); visual.moveLayer.append(guide); }
           }
+          if(entry.moves.length>=48)renderMassMovementGuides(visual.moveLayer,entry.moves);
           }
         }
       }
