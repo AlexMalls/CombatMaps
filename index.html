@@ -1531,7 +1531,7 @@
       </div>
       <section id="token-action-menu" class="ui-panel token-action-menu" role="menu" aria-label="Ações dos tokens selecionados" hidden>
         <button id="token-action-move" class="ui-button token-action-menu__item" type="button" role="menuitem">Mover</button>
-        <button id="token-action-delete" class="ui-button token-action-menu__item" type="button" role="menuitem" data-master-only hidden>Excluir</button>
+        <button id="token-action-delete" class="ui-button token-action-menu__item" type="button" role="menuitem" aria-keyshortcuts="Delete" data-master-only hidden>Excluir</button>
       </section>
 
 <aside id="tools-menu" class="corner-settings corner-settings--top-right tools-menu" data-open="false" aria-label="Ferramentas">
@@ -7389,7 +7389,10 @@
       movementHistoryUndoButton.addEventListener("click", () => undoLastMovement());
       tokenActionMove.addEventListener("click", () => executeMoveSelection());
       document.getElementById("token-action-delete").addEventListener("click", () => {
-        if (browserPreferences.role !== "master" || !isMasterMode() || state.isMoving || tokenActionMenu.hidden) return;
+        if (!tokenActionMenu.hidden) deleteSelectedTokens();
+      });
+      function deleteSelectedTokens() {
+        if (browserPreferences.role !== "master" || !isMasterMode() || state.isMoving) return;
         const selected = new Set(getSelectedTokensInNumberOrder().filter(token => tokens.includes(token)));
         if (!selected.size) return;
         const subject = selected.size === 1 ? "o token selecionado" : "os " + selected.size + " tokens selecionados";
@@ -7422,7 +7425,7 @@
         updateAllTokens();
         updateMovementHistoryUI();
         renderSceneDock();
-      });
+      }
 
       trigger.addEventListener("click", () => setOpen(!state.open));
       trigger.addEventListener("keydown", (event) => {
@@ -7493,6 +7496,14 @@
         const editableTarget = event.target instanceof Element && Boolean(
           event.target.closest("input, textarea, select, [contenteditable='true']")
         );
+        if (event.key === "Delete" && !event.defaultPrevented && !event.repeat && !event.isComposing &&
+            !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
+            !editableTarget && !event.target?.isContentEditable && !document.querySelector("dialog[open]") &&
+            hasSelectedToken()) {
+          event.preventDefault();
+          deleteSelectedTokens();
+          return;
+        }
         if (!editableTarget && ["c", "v"].includes(event.key.toLowerCase()) && !document.querySelector("dialog[open]") && !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey)) {
           const key = event.key.toLowerCase();
           if (key === "c" && copySelectedTokens()) { event.preventDefault(); return; }
