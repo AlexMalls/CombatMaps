@@ -50,9 +50,9 @@ test('focal cone illuminates only in front, within the configured angle and radi
  const narrow=Lighting.prepare([focal({aperture:1})],48),wide=Lighting.prepare([focal({aperture:180})],48);
  assert.ok(Lighting.sample(narrow,...point(.49,100)));
  assert.equal(Lighting.sample(narrow,...point(.51,100)),null);
- assert.ok(Lighting.sample(wide,...point(89,100)));
+ assert.ok(Lighting.sample(wide,...point(80,100)));
  assert.equal(Lighting.sample(wide,...point(91,100)),null);
- assert.ok(Lighting.sample(wide,...point(-90,100)));
+ assert.equal(Lighting.sample(wide,...point(-90,100)),null);
 });
 test('direction wraps around north and 360 degrees; intensity and distance stay independent',()=>{
  const beam=Lighting.prepare([focal({direction:359,aperture:20})],48);
@@ -78,8 +78,8 @@ test('mixed radial and focal sources persist without altering legacy radial sche
  assert.equal(Lighting.validate(light({aperture:99})).aperture,undefined);
 });
 test('optional scenario beam uses the same direction and aperture for its circular mask',()=>{
- assert.match(Lighting.focalMask(focal({direction:0,aperture:180})),/from 0deg.*180deg, transparent 180deg 360deg/);
- assert.match(Lighting.focalMask(focal({direction:90,aperture:60})),/from 150deg.*60deg, transparent 60deg 360deg/);
+ assert.match(Lighting.focalMask(focal({direction:0,aperture:180})),/from 0deg.*rgba\(0,0,0,0\) 180deg, transparent 360deg/);
+ assert.match(Lighting.focalMask(focal({direction:90,aperture:60})),/from 150deg.*rgba\(0,0,0,0\) 60deg, transparent 360deg/);
  assert.match(Lighting.focalClip(focal({direction:0,aperture:180})),/^polygon\(50% 50%,50\.00000% 0\.00000%/);
  assert.match(Lighting.focalClip(focal({direction:0,aperture:180})),/50\.00000% 100\.00000%\)$/);
 });
@@ -140,4 +140,34 @@ test('large scene renders only intersecting light patches',()=>{
  const lights=Lighting.prepare(Array.from({length:16},(_,i)=>i%2?focal({id:'f'+i,x:i*120,y:100,direction:i*20}):light({id:'r'+i,x:i*120,y:100})),48);
  let count=0;for(let i=0;i<1000;i++){const p=Lighting.tokenLightLayers(lights,{left:i%50*48,top:Math.floor(i/50)*48,width:48,height:48});count+=p.length;}
  assert.ok(count>0&&count<16000);
+});
+
+test('focal feathering fades smoothly between inner and outer cones at every angle',()=>{
+ const [l]=Lighting.prepare([focal({aperture:80,direction:350})],48);
+ const weight=offset=>{const a=(350+offset)*Math.PI/180;return Lighting.angularFalloff(l,100*Math.cos(a),100*Math.sin(a),100);};
+ assert.ok(Math.abs(weight(0)-1)<1e-9);
+ assert.ok(Math.abs(weight(20)-1)<1e-9);
+ assert.ok(Math.abs(weight(30)-.5)<1e-9);
+ assert.ok(weight(35)<.2&&weight(35)>0);
+ assert.ok(weight(39)<.01&&weight(39)>0);
+ assert.ok(weight(40)<1e-9);assert.equal(weight(41),0);
+ assert.ok(Math.abs(weight(-30)-weight(30))<1e-9);
+});
+test('token penumbra uses a spatial mask even when the whole token is inside the outer cone',()=>{
+ const [l]=Lighting.prepare([focal({x:0,y:0,aperture:90,radius:10})],48);
+ const core=Lighting.tokenLightPatch(l,{left:150,top:-10,width:20,height:20});
+ assert.ok(core);assert.equal(core.mask,null);assert.equal(core.clip,null);
+ const edge=Lighting.tokenLightPatch(l,{left:150,top:90,width:20,height:20});
+ assert.ok(edge?.mask);assert.equal(edge.clip,null);
+ assert.match(edge.mask,/at -150px -90px/);
+ assert.match(edge.mask,/rgba\(0,0,0,0\) 0deg/);
+ assert.match(edge.mask,/#000 67\.5deg/);
+ const partial=Lighting.tokenLightPatch(l,{left:100,top:110,width:48,height:48});
+ assert.ok(partial?.clip&&partial.mask);
+});
+test('radial lights and the focal inner cone do not require a feather mask',()=>{
+ const [l]=Lighting.prepare([light({x:0,y:0})],48);
+ assert.equal(Lighting.tokenLightPatch(l,{left:50,top:50,width:48,height:48}).mask,null);
+ const [narrow]=Lighting.prepare([focal({x:0,y:0,aperture:1,radius:10})],48);
+ assert.ok(Lighting.tokenLightPatch(narrow,{left:100,top:-12,width:48,height:48}).mask);
 });
