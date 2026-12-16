@@ -182,3 +182,35 @@ test('wide focal penumbra extends behind the nominal semicircle without losing e
  assert.equal(Lighting.sample([beam],-200,0),null);
  assert.match(Lighting.focalOutline(focal({x:0,y:0,aperture:180,radius:10}),48),/ A 480 480 0 0 1 /);
 });
+
+test('softness slider preserves the legacy default and varies penumbra width without moving the nominal guide',()=>{
+ const legacy=focal({aperture:80}),standard=focal({aperture:80,softness:50}),hard=focal({aperture:80,softness:0}),soft=focal({aperture:80,softness:100});
+ assert.deepEqual(Lighting.coneProfile(legacy),Lighting.coneProfile(standard));
+ assert.equal(Lighting.focalMask(legacy),Lighting.focalMask(standard));
+ assert.deepEqual(Lighting.coneProfile(hard),{innerHalf:40,outerHalf:40});
+ assert.ok(Math.abs(Lighting.coneProfile(soft).innerHalf-36)<1e-8);
+ assert.ok(Math.abs(Lighting.coneProfile(soft).outerHalf-64)<1e-8);
+ assert.equal(Lighting.focalOutline(hard,48),Lighting.focalOutline(soft,48));
+ const weight=(l,angle)=>{const a=angle*Math.PI/180;return Lighting.angularFalloff(Lighting.prepare([l],48)[0],100*Math.cos(a),100*Math.sin(a),100);};
+ assert.equal(weight(hard,39),1);assert.equal(weight(hard,41),0);
+ assert.equal(weight(standard,55),0);assert.ok(weight(soft,55)>0);
+ assert.ok(weight(soft,40)>.94&&weight(soft,40)<.95);
+ assert.match(Lighting.focalMask(hard),/#000 0deg 80deg, transparent 80deg 360deg/);
+ const rect={left:100,top:75,width:48,height:48};
+ const patches=Lighting.tokenLightLayers(Lighting.prepare([focal({x:0,y:0,aperture:80,softness:0,radius:10})],48),rect);
+ assert.equal(patches.length,1);assert.ok(patches[0].clip);assert.equal(patches[0].mask,null);
+});
+test('softness is validated and persisted per focal source; old projects and radial sources remain compatible',()=>{
+ for(const softness of [0,1,50,100])assert.equal(Lighting.validate(focal({softness})).softness,softness);
+ for(const softness of [-1,101,1.5,'50',null])assert.throws(()=>Lighting.validate(focal({softness})));
+ assert.equal(Lighting.validate(focal()).softness,undefined);
+ assert.equal(Lighting.validate(light({softness:100})).softness,undefined);
+ const scene={id:'s',name:'Cena',canvas:{width:1920,height:1080},grid:{size:48},backgroundUrl:'',tokens:[],lights:[focal({softness:0})]};
+ const p={version:1,types:[],statuses:[],scenes:[scene],maps:[],activeSceneId:'s',settings:{}};
+ assert.deepEqual(Store.joinProject(Store.partitionProject(Store.validateProject(p))),p);
+ const next=structuredClone(p);next.scenes[0].lights[0].softness=100;
+ assert.equal(Realtime.merge(p,p,next).scenes[0].lights[0].softness,100);
+ const [wide]=Lighting.prepare([focal({x:0,y:0,aperture:180,softness:100,radius:10})],48);
+ assert.ok(Lighting.tokenLightPatch(wide,{left:-50,top:150,width:20,height:20})?.mask);
+ assert.equal(Lighting.tokenLightPatch(wide,{left:-200,top:-10,width:20,height:20}),null);
+});
