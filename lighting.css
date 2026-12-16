@@ -15,9 +15,9 @@
 .lighting-dock__tools{padding-bottom:var(--space-3);border-bottom:1px solid var(--color-border);margin-bottom:var(--space-3)}
 .lighting-dock__item{display:flex;align-items:center;flex:0 0 auto;gap:var(--space-2);min-height:2.75rem;padding:var(--space-2) var(--space-3);font-size:var(--font-size-small)}
 .lighting-dock__item[aria-pressed="true"]{border-color:var(--color-focus)}
-#light-radial{touch-action:none;cursor:grab}
-#light-radial:active{cursor:grabbing}
-#light-radial svg{width:1.75rem;height:1.75rem;pointer-events:none}
+:is(#light-radial,#light-focal){touch-action:none;cursor:grab}
+:is(#light-radial,#light-focal):active{cursor:grabbing}
+:is(#light-radial,#light-focal) svg{width:1.75rem;height:1.75rem;pointer-events:none}
 .light-swatch{width:1.2rem;height:1.2rem;border-radius:50%;border:1px solid var(--color-border-hover)}
 .light-swatch[data-enabled="false"]{opacity:.3}
 .scene-light-overlay{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;mix-blend-mode:screen}
@@ -51,3 +51,8 @@
 #token-dock[data-open="true"]{opacity:1;transition-delay:0s}
 .lighting-editor header svg{width:18px;height:18px}
 @media(prefers-reduced-motion:reduce){#token-dock{transition:none!important}}
+
+/* Focal source: use the same radial falloff, restricted to a directional sector. */
+.scene-focal-light{position:absolute;pointer-events:none;mix-blend-mode:screen}
+#light-focal-controls[hidden]{display:none!important}
+.light-marker[data-light-type="focal"] svg{transform:rotate(var(--light-direction,0deg));transform-origin:center}
