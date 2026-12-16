@@ -5,7 +5,8 @@ const MAX_LIGHTS=128,MAX_RADIUS=100,MIN_APERTURE=1,MAX_APERTURE=180;
 const radians=degrees=>degrees*Math.PI/180;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
-const INNER_CONE_RATIO=.50;
+// The visible guide is the nominal cone, not the end of the penumbra.
+const INNER_CONE_RATIO=.95,OUTER_CONE_RATIO=1.30;
 const fmt=n=>String(Math.round(n*100000)/100000);
 function conePlanes(direction,half){return [[-Math.sin(radians(direction-half)),Math.cos(radians(direction-half))],[Math.sin(radians(direction+half)),-Math.cos(radians(direction+half))]];}
 function validate(l){
@@ -14,12 +15,12 @@ function validate(l){
  return {id:l.id,type:l.type,name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,radius:l.radius,enabled:l.enabled,illuminateScene:l.illuminateScene,...(l.type==='focal'?{aperture:l.aperture,direction:l.direction}:{})};
 }
 function validateList(list){if(!Array.isArray(list)||list.length>MAX_LIGHTS)throw Error('Limite de fontes de luz por cena excedido.');const seen=new Set();return list.map(l=>{const clean=validate(l);if(seen.has(clean.id))throw Error('ID de iluminação duplicado.');seen.add(clean.id);return clean;});}
-function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>({...l,reach:l.radius*cell,power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(l.type==='focal'?{axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(l.aperture/2)),planes:conePlanes(l.direction,l.aperture/2),innerPlanes:conePlanes(l.direction,l.aperture/2*INNER_CONE_RATIO)}:{})}));}
+function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>({...l,reach:l.radius*cell,power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(l.type==='focal'?{axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(l.aperture/2*OUTER_CONE_RATIO)),outerHalf:l.aperture/2*OUTER_CONE_RATIO,planes:conePlanes(l.direction,l.aperture/2*OUTER_CONE_RATIO),innerPlanes:conePlanes(l.direction,l.aperture/2*INNER_CONE_RATIO)}:{})}));}
 // Precomputed dot product avoids trigonometry for every token and light.
 function insideBeam(l,dx,dy,distance){return l.type!=='focal'||distance===0||dx*l.axisX+dy*l.axisY>=distance*l.halfCos-1e-9;}
 // CSS conic coordinates start at the top, whereas map coordinates start at the right.
 function focalMask(l,position='50% 50%'){
- const width=l.aperture,feather=width*(1-INNER_CONE_RATIO)/2,stops=[];
+ const width=l.aperture*OUTER_CONE_RATIO,feather=l.aperture*(OUTER_CONE_RATIO-INNER_CONE_RATIO)/2,stops=[];
  // Sample the smoothstep curve at six intervals, avoiding filters or blurred token silhouettes.
  for(let i=0;i<=6;i++)stops.push('rgba(0,0,0,'+fmt(smooth(i/6))+') '+fmt(feather*i/6)+'deg');
  stops.push('#000 '+fmt(width-feather)+'deg');
@@ -30,7 +31,7 @@ function focalMask(l,position='50% 50%'){
 function angularFalloff(l,dx,dy,distance){
  if(l.type!=='focal'||distance<1e-9)return 1;
  const half=l.aperture/2,angle=Math.abs(Math.atan2(dx*l.axisY-dy*l.axisX,dx*l.axisX+dy*l.axisY))*180/Math.PI;
- return smooth((half-angle)/(half*(1-INNER_CONE_RATIO)));
+ return smooth((half*OUTER_CONE_RATIO-angle)/(half*(OUTER_CONE_RATIO-INNER_CONE_RATIO)));
 }
 function focalClip(l){const steps=Math.max(1,Math.ceil(l.aperture/5)),points=['50% 50%'];for(let i=0;i<=steps;i++){const a=radians(l.direction-l.aperture/2+l.aperture*i/steps);points.push((50+50*Math.cos(a)).toFixed(5)+'% '+(50+50*Math.sin(a)).toFixed(5)+'%');}return 'polygon('+points.join(',')+')';}
 // Map-space polar coordinates: clockwise from the right, independent of camera zoom.
@@ -57,7 +58,11 @@ function tokenLightPatch(l,rect){
  const dx=x-clamp(x,0,width),dy=y-clamp(y,0,height);
  if(dx*dx+dy*dy>=r*r)return null;
  let polygon=null;
- if(l.type==='focal'){
+ if(l.type==='focal'&&l.outerHalf>90){
+  // A sector wider than 180 degrees is a union of half-planes, not an intersection.
+  // Let the angular mask render its exact shape; reject wholly outside rectangles cheaply.
+  if(l.planes.every(([nx,ny])=>-nx*x-ny*y+Math.max(0,nx*width)+Math.max(0,ny*height)<=1e-9))return null;
+ }else if(l.type==='focal'){
   for(const [nx,ny] of l.planes){
    const c=-nx*x-ny*y,min=c+Math.min(0,nx*width)+Math.min(0,ny*height),max=c+Math.max(0,nx*width)+Math.max(0,ny*height);
    if(max<=1e-9)return null;
@@ -273,5 +278,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,focalMask,focalClip,focalTip,focalAim,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,focalMask,focalClip,focalTip,focalAim,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);
