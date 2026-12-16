@@ -246,3 +246,43 @@ test('lighting card link remains finite even when the light is directly beneath 
  const p={x:100,y:100},w=200,h=100,anchor={x:200,y:150};
  assert.deepEqual(Lighting.editorLinkEndpoints(anchor,p,w,h),{x1:200,y1:150,x2:200,y2:150});
 });
+
+test('uniform distance light preserves intensity across the first 92 percent of reach, with a smooth tip fade',()=>{
+ for(const source of [light,focal]){
+  const [l]=Lighting.prepare([source({x:0,y:0,radius:10,intensity:100,dynamicDistance:false})],48);
+  for(const ratio of [0,.1,.25,.5,.75,.9,.92])assert.ok(Math.abs(Lighting.distanceFalloff(l,ratio*l.reach)-1)<1e-9);
+  assert.ok(Math.abs(Lighting.distanceFalloff(l,.96*l.reach)-.5)<1e-9);
+  assert.ok(Lighting.distanceFalloff(l,.98*l.reach)<.2);
+  assert.equal(Lighting.distanceFalloff(l,l.reach),0);
+  assert.equal(Lighting.distanceFalloff(l,l.reach+1),0);
+  assert.deepEqual(Lighting.sample([l],48,0),Lighting.sample([l],432,0));
+  assert.equal(Lighting.sample([l],480,0),null);
+  assert.match(Lighting.distanceGradient(l,'center',.6,true),/rgba\(255,207,137,0\.6\) 0%, rgba\(255,207,137,0\.6\) 92%/);
+  const p=Lighting.tokenLightPatch(l,{left:100,top:-10,width:20,height:20});
+  assert.match(p.gradient,/rgba\(255,207,137,0\.72\) 0%, rgba\(255,207,137,0\.72\) 92%/);
+  assert.match(p.gradient,/rgba\(255,207,137,0\) 100%/);
+ }
+});
+test('distance switch leaves cone aperture, side penumbra, and legacy gradient unchanged',()=>{
+ const [a,b,c]=Lighting.prepare([focal({x:0,y:0}),focal({x:0,y:0,dynamicDistance:true}),focal({x:0,y:0,dynamicDistance:false})],48);
+ assert.equal(Lighting.distanceGradient(a,'center',.72),Lighting.distanceGradient(b,'center',.72));
+ assert.ok(Lighting.distanceFalloff(a,a.reach*.5)<1);
+ assert.equal(Lighting.focalMask(a),Lighting.focalMask(c));
+ assert.equal(Lighting.focalOutline(a,48),Lighting.focalOutline(c,48));
+ const rect={left:100,top:52,width:48,height:48},old=Lighting.tokenLightPatch(a,rect),uniform=Lighting.tokenLightPatch(c,rect);
+ assert.ok(old?.mask);assert.equal(old.mask,uniform.mask);assert.equal(old.clip,uniform.clip);
+});
+test('distance setting persists per source and old scenes remain valid',()=>{
+ for(const source of [light,focal]){
+  assert.equal(Lighting.isDistanceDynamic(source()),true);
+  assert.equal(Lighting.validate(source()).dynamicDistance,undefined);
+  assert.equal(Lighting.validate(source({dynamicDistance:false})).dynamicDistance,false);
+  assert.equal(Lighting.validate(source({dynamicDistance:true})).dynamicDistance,true);
+  for(const dynamicDistance of [0,1,'false',null])assert.throws(()=>Lighting.validate(source({dynamicDistance})));
+ }
+ const scene={id:'s',name:'Cena',canvas:{width:1920,height:1080},grid:{size:48},backgroundUrl:'',tokens:[],lights:[focal({dynamicDistance:false})]};
+ const p={version:1,types:[],statuses:[],scenes:[scene],maps:[],activeSceneId:'s',settings:{}};
+ assert.deepEqual(Store.joinProject(Store.partitionProject(Store.validateProject(p))),p);
+ const next=structuredClone(p);next.scenes[0].lights[0].dynamicDistance=true;
+ assert.equal(Realtime.merge(p,p,next).scenes[0].lights[0].dynamicDistance,true);
+});
