@@ -5082,9 +5082,9 @@
         }
       }
 
-      function setGridPointMarkerGeometry(element, col, row, tokenSize, number) {
-        const cell = state.size;
-        const origin = getGridOrigin(cell);
+      function setGridPointMarkerGeometry(element, col, row, tokenSize, number, geometry = null) {
+        const cell = geometry?.cell ?? state.size;
+        const origin = geometry?.origin ?? getGridOrigin(cell);
         const footprint = tokenSize * cell;
         const numberSize = Math.max(10, Math.min(22, footprint * 0.28));
         if (element.textContent !== String(number)) element.textContent = String(number);
@@ -5095,9 +5095,9 @@
         element.style.setProperty("--grid-point-number-size", `${numberSize}px`);
       }
 
-      function getGridFootprintRect(col, row, size) {
-        const cell = state.size;
-        const origin = getGridOrigin(cell);
+      function getGridFootprintRect(col, row, size, geometry = null) {
+        const cell = geometry?.cell ?? state.size;
+        const origin = geometry?.origin ?? getGridOrigin(cell);
         const width = size * cell;
         const height = size * cell;
         const x = origin.x + col * cell;
@@ -5227,7 +5227,7 @@
         const scale = getCameraScale(); label.style.fontSize = `calc(var(--ruler-label-size) / ${scale})`;
         const start = { x: from.centerX * scale + state.cameraX, y: from.centerY * scale + state.cameraY };
         const end = { x: to.centerX * scale + state.cameraX, y: to.centerY * scale + state.cameraY };
-        const position = getRulerLabelPosition(start, end, label.textContent.length * 9, 18);
+        const position = getRulerLabelPosition(start, end, label.offsetWidth * scale, label.offsetHeight * scale);
         label.style.left = `${(position.x - state.cameraX) / scale}px`; label.style.top = `${(position.y - state.cameraY) / scale}px`;
         return label;
       }
@@ -5238,10 +5238,10 @@
         svg.setAttribute("class","mass-movement-guides");
         svg.setAttribute("aria-hidden","true");
         const path=document.createElementNS(svg.namespaceURI,"path");
-        const segments=[],scale=getCameraScale();
+        const segments=[],scale=getCameraScale(),geometry={cell:state.size,origin:getGridOrigin()};
         svg.append(path);
         for(const {from,to} of moves){
-          const a=getGridFootprintRect(from.col,from.row,from.size),b=getGridFootprintRect(to.col,to.row,to.size);
+          const a=getGridFootprintRect(from.col,from.row,from.size,geometry),b=getGridFootprintRect(to.col,to.row,to.size,geometry);
           const start=getRectEdgePointToward(a,b.centerX,b.centerY),end=getRectEdgePointToward(b,a.centerX,a.centerY);
           if(Math.hypot(end.x-start.x,end.y-start.y)>=6)segments.push("M"+start.x+" "+start.y+"L"+end.x+" "+end.y);
           const text=rulerNumberFormat.format(Math.max(Math.abs(to.col-from.col),Math.abs(to.row-from.row)));
@@ -5895,7 +5895,9 @@
       // Reuse the same destination nodes throughout a drag; only changed cells are written.
       function syncGridPointMarkerData(data,baseCount,invalid) {
         const old=gridPointMarkers.slice(baseCount),byIndex=new Map(old.map((marker,index)=>[marker.selectionIndex??(baseCount+index),marker]));
-        const next=[];
+        const next=[], geometry=[state.size,workspaceLayers.clientWidth,workspaceLayers.clientHeight].join(",");
+        const origin={x:workspaceLayers.clientWidth/2-state.size/2,y:workspaceLayers.clientHeight/2-state.size/2};
+        const layout={cell:state.size,origin};
         data.forEach((value,index)=>{
           const selectionIndex=value.selectionIndex??(baseCount+index);
           let marker=byIndex.get(selectionIndex);
@@ -5909,11 +5911,10 @@
           }
           const className="grid-point-marker"+(invalid?" grid-point-marker--formation-invalid":"");
           if(marker.element.className!==className)marker.element.className=className;
-          if(marker.col!==value.col||marker.row!==value.row||marker.size!==value.size||marker.selectionIndex!==selectionIndex){
-            Object.assign(marker,{col:value.col,row:value.row,size:value.size,selectionIndex});
-            delete marker.requestId;
-            setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1);
-          }
+          const changed=marker.col!==value.col||marker.row!==value.row||marker.size!==value.size||marker.selectionIndex!==selectionIndex;
+          if(changed){Object.assign(marker,{col:value.col,row:value.row,size:value.size,selectionIndex});delete marker.requestId;}
+          const geometryKey=[marker.col,marker.row,marker.size,selectionIndex,geometry].join(",");
+          if(marker.previewGeometryKey!==geometryKey){marker.previewGeometryKey=geometryKey;setGridPointMarkerGeometry(marker.element,marker.col,marker.row,marker.size,selectionIndex+1,layout);}
           next.push(marker);
         });
         byIndex.forEach(marker=>marker.element.remove());
@@ -8160,14 +8161,17 @@
           list.append(card);
         }
         pendingMovementLayer.replaceChildren();
-        for (const request of pending.filter(r => r.sceneId === activeSceneId && r.gridSize === state.size)) for (const move of request.moves) {
+        const pendingMoves=pending.filter(r=>r.sceneId===activeSceneId&&r.gridSize===state.size).flatMap(request=>request.moves.map(move=>({request,move})));
+        for(const {request,move} of pendingMoves){
           const marker = document.createElement("span"); marker.className = "grid-point-marker"; marker.dataset.pendingMove = request.id;
           setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); pendingMovementLayer.append(marker);
+          if(pendingMoves.length>=48)continue;
           appendMovementDistanceLabel(pendingMovementLayer, move.from, move.to);
           const source = getGridFootprintRect(move.from.col, move.from.row, move.from.size), target = getGridFootprintRect(move.to.col, move.to.row, move.to.size);
           const start = getRectEdgePointToward(source, target.centerX, target.centerY), end = getRectEdgePointToward(target, source.centerX, source.centerY), dx = end.x - start.x, dy = end.y - start.y;
           const guide = document.createElement("span"); guide.className = "movement-guide"; Object.assign(guide.style, { left: `${start.x}px`, top: `${start.y}px`, width: `${Math.hypot(dx, dy)}px`, transform: `translateY(-50%) rotate(${Math.atan2(dy, dx)}rad)` }); pendingMovementLayer.append(guide);
         }
+        if(pendingMoves.length>=48)renderMassMovementGuides(pendingMovementLayer,pendingMoves.map(item=>item.move));
         const last = (movementQueue.decisions || []).filter(r => r.actorId === browserPreferences.playerId).at(-1);
         if (last && !pending.some(r => r.actorId === browserPreferences.playerId)) movementMessage(last.status === "accepted" ? "Movimento aprovado." : `Movimento recusado. ${last.reason || ""}`);
       }
