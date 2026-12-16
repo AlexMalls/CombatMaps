@@ -204,7 +204,33 @@ function createShadowRenderer(canvas,onChange=()=>{}){
  const context=canvas.getContext('2d',{alpha:true}),stamp=document.createElement('canvas'),scratch=stamp.getContext('2d'),coverage=document.createElement('canvas'),coverageContext=coverage.getContext('2d'),cast=document.createElement('canvas'),castContext=cast.getContext('2d'),sprites=new Map(),staticBase=document.createElement('canvas'),staticContext=staticBase.getContext('2d'),staticBlockers=document.createElement('canvas'),blockerContext=staticBlockers.getContext('2d');
  const castCache=new Map(),CAST_CACHE_BYTES=16*1024*1024;let castCacheBytes=0,castCacheScope='';
  let renderedKey='',staticKey='',staticDrawn=false,spriteRevision=0,lastStats={staticRebuilt:false,staticCasters:0,movingCasters:0};
- function clear(){renderedKey=staticKey=castCacheScope='';castCache.clear();castCacheBytes=0;canvas.hidden=true;}
+ // Releasing backing stores explicitly avoids Safari retaining many discarded
+ // canvases until the next garbage collection.
+ function releaseTile(entry){entry.canvas.width=1;entry.canvas.height=1;}
+ function clearCastCache(){for(const entry of castCache.values())releaseTile(entry);castCache.clear();castCacheBytes=0;}
+ function clear(){renderedKey=staticKey=castCacheScope='';clearCastCache();canvas.hidden=true;}
+ const blurAvailable=(()=>{
+  if(!scratch||!('filter' in scratch))return false;
+  try{
+   scratch.save();scratch.filter='blur(2px)';scratch.fillStyle='#000';scratch.fillRect(12,12,4,4);
+   // A browser may expose the property without implementing Canvas blur.
+   const supported=scratch.getImageData(10,13,1,1).data[3]>0;
+   scratch.restore();scratch.clearRect(0,0,stamp.width,stamp.height);return supported;
+  }catch{try{scratch.restore();scratch.clearRect(0,0,stamp.width,stamp.height);}catch{}return false;}
+ })();
+ // Safari versions without CanvasRenderingContext2D.filter may clip an
+ // off-canvas source before drawing its offset shadow. Blur the *actual*
+ // alpha mask instead: a separable five-tap binomial kernel with additive
+ // alpha, no pixel reads on cross-origin images, no off-canvas shadow.
+ function portableBlur(w,h,blur,opacity){
+  if(coverage.width<w)coverage.width=w;if(coverage.height<h)coverage.height=h;
+  const ctx=coverageContext,weights=[1/16,4/16,6/16,4/16,1/16];
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);ctx.globalCompositeOperation='lighter';
+  for(let i=0;i<5;i++){ctx.globalAlpha=weights[i];ctx.drawImage(cast,0,0,w,h,(i-2)*blur,0,w,h);}
+  ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+  scratch.globalCompositeOperation='lighter';
+  for(let i=0;i<5;i++){scratch.globalAlpha=opacity*weights[i];scratch.drawImage(coverage,0,0,w,h,0,(i-2)*blur,w,h);}
+ }
  function buildMask(image){
   const mask=document.createElement('canvas'),ratio=Math.min(1,256/Math.max(image.naturalWidth,image.naturalHeight));
   mask.width=Math.max(1,Math.round(image.naturalWidth*ratio));mask.height=Math.max(1,Math.round(image.naturalHeight*ratio));
@@ -285,10 +311,13 @@ function createShadowRenderer(canvas,onChange=()=>{}){
     castContext.setTransform(1,0,0,1,0,0);
     scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='source-over';scratch.globalAlpha=1;scratch.clearRect(0,0,w,h);
     scratch.save();scratch.globalAlpha=p.opacity;
-    const useFilter='filter' in scratch,blur=p.blur*ratio;
-    if(useFilter)scratch.filter=blur>.15?'blur('+blur+'px)':'none';
-    else if(blur>.15){scratch.shadowColor='#000';scratch.shadowBlur=blur*2;scratch.shadowOffsetX=stamp.width*3;}
-    scratch.drawImage(cast,0,0,w,h,useFilter||blur<=.15?0:-stamp.width*3,0,w,h);scratch.restore();
+    const blur=p.blur*ratio;
+    if(blur>.15&&!blurAvailable)portableBlur(w,h,blur,p.opacity);
+    else{
+     if(blurAvailable)scratch.filter=blur>.15?'blur('+blur+'px)':'none';
+     scratch.drawImage(cast,0,0,w,h,0,0,w,h);
+    }
+    scratch.restore();
     // Respect range and cone feathering, even when the projected silhouette
     // extends beyond its caster or touches the perimeter of the light.
     scratch.setTransform(ratio,0,0,ratio,-left*ratio-x0,-top*ratio-y0);
@@ -336,7 +365,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
     scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='destination-over';scratch.fillStyle='#fff';scratch.fillRect(0,0,w,h);
     if(cacheable&&w*h*4<=CAST_CACHE_BYTES/8){
      const bytes=w*h*4;
-     while(castCacheBytes+bytes>CAST_CACHE_BYTES&&castCache.size){const first=castCache.keys().next().value,entry=castCache.get(first);castCacheBytes-=entry.bytes;castCache.delete(first);}
+     while(castCacheBytes+bytes>CAST_CACHE_BYTES&&castCache.size){const first=castCache.keys().next().value,entry=castCache.get(first);castCacheBytes-=entry.bytes;castCache.delete(first);releaseTile(entry);}
      const tile=document.createElement('canvas');tile.width=w;tile.height=h;
      const tileContext=tile.getContext('2d');if(tileContext){tileContext.drawImage(stamp,0,0,w,h,0,0,w,h);castCache.set(cacheKey,{canvas:tile,x:x0,y:y0,bytes});castCacheBytes+=bytes;}
     }
@@ -361,7 +390,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   const signature=({rect,image,moving})=>[rect,image?.currentSrc||image?.src,image?.complete,image?.naturalWidth,image?.naturalHeight,!!moving];
   const fixed=tokens.filter(t=>!t.moving),mobile=tokens.filter(t=>t.moving);
   const scope=JSON.stringify([lightingKey,view,spriteRevision,cacheCasts]);
-  if(scope!==castCacheScope){castCacheScope=scope;castCache.clear();castCacheBytes=0;}
+  if(scope!==castCacheScope){castCacheScope=scope;clearCastCache();}
   const nextStaticKey=JSON.stringify([scope,fixed.map(signature)]);
   const key=JSON.stringify([nextStaticKey,mobile.map(signature)]);
   if(key===renderedKey)return;renderedKey=key;
@@ -380,7 +409,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   }
   resize(canvas,W,H);
   Object.assign(canvas.style,{left:left+'px',top:top+'px',width:W/ratio+'px',height:H/ratio+'px'});
-  context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='copy';context.drawImage(staticBase,0,0);
+  context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';context.clearRect(0,0,W,H);context.drawImage(staticBase,0,0);
   const dynamic=prepareTokens(mobile),result=drawCasts(context,lights,dynamic,view);lastStats.movingCasters=result.casters;
   if(staticDrawn||result.drawn){
    context.globalCompositeOperation='destination-out';

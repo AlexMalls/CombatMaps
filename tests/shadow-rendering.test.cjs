@@ -94,3 +94,31 @@ test('motion snapshots reuse stationary shadow casts and token blockers, with th
   tokens[0].moving=false;r.render(lights,tokens,view,'fixed');assert.equal(r.stats().staticRebuilt,true);assert.ok(r.stats().staticCasters<=1);
  }finally{global.document=previousDocument;}
 });
+
+test('Safari-compatible blur renders dynamic shadows without Canvas filter or off-canvas shadow offsets',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,previousDocument=global.document;
+ // Older Safari/WebKit exposes no CanvasRenderingContext2D.filter.
+ global.document={createElement(){
+  const c=createCanvas(300,150);c.style={};const get=c.getContext.bind(c);let proxy;
+  c.getContext=(...args)=>proxy??=new Proxy(get(...args),{
+   has:(t,k)=>k==='filter'?false:k in t,
+   get(t,k){const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;},
+   set(t,k,v){if(k==='filter')throw Error('Canvas filter unavailable');Reflect.set(t,k,v,t);return true;}
+  });return c;
+ }};
+ try{
+  const c=document.createElement('canvas'),r=Lighting.createShadowRenderer(c),art=createCanvas(40,40),ctx=art.getContext('2d');ctx.fillStyle='#39f';ctx.fillRect(8,8,24,24);
+  const image=await loadImage(art.toBuffer('image/png')),token={image,rect:{left:140,top:120,width:40,height:40}};
+  const spec={id:'a',type:'radial',x:20,y:151.5,color:'#ffffff',intensity:100,radius:20,enabled:true,dynamicDistance:false,shadowHeight:0,shadowDynamicDefinition:false,shadowDefinition:0};
+  const view=Lighting.shadowViewport({width:640,height:320},{width:640,height:320},{x:0,y:0},1,1),px=(x,y)=>[...c.getContext('2d').getImageData(x,y,1,1).data];
+  const render=(lights,key)=>r.render(Lighting.prepare(lights,48),[token],view,key);
+  render([spec],'soft');const center=px(220,151),edge=px(220,138);
+  assert.ok(center[0]<180&&center[0]>50,'blurred shadow must remain visible');assert.ok(edge[0]>center[0]&&edge[0]<255,'soft border must remain visible');
+  assert.equal(px(160,140)[3],0,'token silhouette is protected');
+  render([spec,{...spec,id:'b'}],'overlap');assert.deepEqual(px(220,151),center,'shadows must not stack');
+  render([{...spec,shadowDefinition:100}],'sharp');assert.ok(px(220,151)[0]<=center[0]);assert.equal(px(220,138)[0],255);
+  render([{...spec,type:'focal',aperture:10,direction:0,softness:0}],'cone');assert.ok(px(220,151)[0]<220);assert.equal(px(220,180)[0],255);
+  render([{...spec,type:'cylindrical',x:200,y:150,width:5,height:4,direction:0,softness:0}],'rectangle');assert.ok(px(220,151)[0]<220);assert.equal(px(330,151)[0],255);
+  token.moving=true;token.rect.left=180;render([spec],'motion');assert.ok(px(260,151)[0]<220);
+ }finally{global.document=previousDocument;}
+});
