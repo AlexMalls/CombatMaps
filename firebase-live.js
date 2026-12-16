@@ -1,12 +1,12 @@
 // Staging adapter: ephemeral Firebase RTDB transport. No heartbeat or global document writes.
 (function(root){
 'use strict';
-const SYNC_INTERVAL_MS=100;
+const SYNC_INTERVAL_MS=30, MAX_PENDING=4;
 function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}){
   const base='combatmaps/v2', ref=path=>sdk.ref(db,path);
   const live=ref(base+'/live'), removed=ref(base+'/removed');
   const listeners=new Set(), actorId=uid+':'+tabId;
-  let profile=null,annotation=null,remote={},kicks={},connection=null,sent=null,online=false,closed=false,epoch=0,last=-Infinity,timer=null,busy=false,previous=null,retryAt=0,failures=0,blocked=false;
+  let profile=null,annotation=null,remote={},kicks={},connection=null,sent=null,online=false,closed=false,epoch=0,last=-Infinity,timer=null,pending=0,resync=false,previous=null,retryAt=0,failures=0,blocked=false;
   const clone=v=>v==null?null:JSON.parse(JSON.stringify(v));
   const equal=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
   function encode(value){
@@ -42,30 +42,33 @@ function createLive({sdk,db,uid,tabId,normalize,onError=()=>{},clock=Date.now,se
   }
   function notify(){const s=state();for(const listener of listeners)listener(s);}
   function schedule(){
-    if(closed||!online||!connection||busy||timer!==null||blocked||kicks[uid]?.[tabId])return;
+    if(closed||!online||!connection||pending>=MAX_PENDING||(resync&&pending>0)||timer!==null||blocked||kicks[uid]?.[tabId])return;
     const desired=profile?{profile,annotation}:null;
-    if(equal(sent,desired))return;
+    if(!resync&&equal(sent,desired))return;
     timer=setTimer(()=>{timer=null;void flush();},Math.max(0,SYNC_INTERVAL_MS-(clock()-last),retryAt-clock()));
   }
   async function flush(){
-    if(closed||!online||!connection||busy||kicks[uid]?.[tabId])return;
+    if(closed||!online||!connection||pending>=MAX_PENDING||(resync&&pending>0)||kicks[uid]?.[tabId])return;
     const target=connection,version=epoch,desired=profile?clone({profile,annotation}):null;
-    if(equal(sent,desired))return;
-    busy=true;last=clock();
+    if(!resync&&equal(sent,desired))return;
+    // RTDB orders writes per connection. Diff against queued state, not the last ACK.
+    // After a failure, drain outstanding writes before replacing this session only.
+    const before=resync?null:sent;
+    sent=desired;resync=false;pending++;last=clock();
     try{
       if(!desired)await sdk.remove(target);
-      else if(!sent)await sdk.set(target,desired);
-      else{const changes=delta(sent,desired);if(Object.keys(changes).length)await sdk.update(target,changes);}
-      if(version===epoch&&connection===target){sent=desired;failures=0;retryAt=0;onError(null);}
-    }catch(error){if(version===epoch){failures++;blocked=String(error.code||'').toLowerCase().includes('permission_denied')||String(error.code||'').toLowerCase().includes('permission-denied');retryAt=clock()+Math.min(30000,1000*2**failures);onError(error);}}
-    finally{busy=false;schedule();}
+      else if(!before)await sdk.set(target,desired);
+      else{const changes=delta(before,desired);if(Object.keys(changes).length)await sdk.update(target,changes);}
+      if(version===epoch&&connection===target&&!resync){failures=0;retryAt=0;onError(null);}
+    }catch(error){if(version===epoch){resync=true;failures++;blocked=String(error.code||'').toLowerCase().includes('permission_denied')||String(error.code||'').toLowerCase().includes('permission-denied');retryAt=clock()+Math.min(30000,1000*2**failures);onError(error);}}
+    finally{if(version===epoch){pending--;schedule();}}
   }
   async function handleConnection(connected){
     const version=++epoch;
     online=false;
     if(timer!==null){clearTimer(timer);timer=null;}
     if(connection)previous=connection;
-    connection=null;sent=null;
+    connection=null;sent=null;pending=0;resync=false;
     if(!connected||closed)return;
     try{
       const target=sdk.push(ref(base+'/live/'+uid));
