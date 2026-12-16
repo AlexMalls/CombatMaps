@@ -214,3 +214,17 @@ test('softness is validated and persisted per focal source; old projects and rad
  assert.ok(Lighting.tokenLightPatch(wide,{left:-50,top:150,width:20,height:20})?.mask);
  assert.equal(Lighting.tokenLightPatch(wide,{left:-200,top:-10,width:20,height:20}),null);
 });
+
+test('on-map softness handle round trips the slider value across all directions and aperture extremes',()=>{
+ for(const aperture of [1,30,66,90,180])for(const direction of [0,1,90,180,270,359])for(const softness of [0,1,25,50,75,99,100]){
+  const l=focal({aperture,direction,softness,x:100,y:100,radius:12});
+  const p=Lighting.focalSoftnessPoint(l,48);
+  assert.ok(Math.abs(Math.hypot(p.x-l.x,p.y-l.y)-288)<1e-8);
+  assert.equal(Lighting.focalSoftnessAt(l,p),softness);
+  assert.equal(Lighting.focalSoftnessAt(l,{x:l.x,y:l.y}),softness);
+ }
+ const l=focal({x:0,y:0,aperture:90,direction:0,radius:6});
+ assert.equal(Lighting.focalSoftnessAt(l,{x:100,y:-200}),0);
+ assert.equal(Lighting.focalSoftnessAt(l,{x:100,y:20}),100);
+ assert.match(Lighting.focalSoftnessTrack(l,48),/ A 144 144 0 0 1 /);
+});
