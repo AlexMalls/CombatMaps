@@ -132,7 +132,7 @@ test('grid control reflects the fitted size and writes the bounded positions to 
   });
   const tokens=defaults.map(p=>({dataset:{gridCol:String(p.col),gridRow:String(p.row),gridSize:'1'},
     style:{setProperty(){}},querySelector:()=>null}));
-  const ctx=vm.createContext({tokens,state:{size:48,isMoving:false},appliedWorkspaceGeometry:'',
+  const ctx=vm.createContext({tokens,getTokenInfo:()=>({life:10000}),state:{size:48,isMoving:false},appliedWorkspaceGeometry:'',
     workspaceLayers:{clientWidth:340,clientHeight:740},grid:{style:{setProperty(){}}},
     document:{getElementById:id=>elements.get(id)},cancelWorkspaceGestures(){},scheduleTokenStatusPositions(){},
     clearAllGridPoints(){},clearMovementHistory(){},clearGridHighlights(){},updateTokenSelectionNumbers(){},updateGridPointMarkers(){}});
@@ -162,7 +162,7 @@ test('changing grid geometry invalidates undo and redo even when current positio
   const tokens=defaults.map(p=>({dataset:{gridCol:String(p.col),gridRow:String(p.row),gridSize:'1'}}));
   const history=[{items:[{from:{col:12,row:0,size:1}}]}];
   const redo=[{items:[{to:{col:12,row:0,size:1}}]}];
-  const ctx=vm.createContext({tokens,state:{size:80,isMoving:false},appliedWorkspaceGeometry:'1280x800@48',
+  const ctx=vm.createContext({tokens,getTokenInfo:()=>({life:10000}),state:{size:80,isMoving:false},appliedWorkspaceGeometry:'1280x800@48',
     workspaceLayers:{clientWidth:1280,clientHeight:800},grid:{style:{setProperty(){}}},
     movementHistory:history,movementRedoHistory:redo,
     cancelWorkspaceGestures(){},clearGridHighlights(){},clearAllGridPoints(){},updateAllTokens(){},updateMovementHistoryUI(){},debugLog(){}});
