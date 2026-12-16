@@ -63,10 +63,25 @@
       bar.querySelectorAll('[data-command-action]').forEach(button => { button.disabled = !canEdit() || !count || options.isMoving(); });
       schedule();
     }
+    let clearingMovement = false;
+    function clearMovement() {
+      clearingMovement = true;
+      try { options.clearMovementSelection(); }
+      finally { clearingMovement = false; }
+    }
+    function followMap(tokens) {
+      if (!open || clearingMovement) return;
+      const next = tokens.filter(token => rows.has(token));
+      const focus = next.find(token => !selection.tokens.has(token));
+      selection.clear();
+      selection.add(next);
+      syncSelection();
+      if (focus && showLinks.checked) rows.get(focus).button.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
+    }
     function setSelected(token, selected, identify = true) {
       if (!rows.has(token)) return;
       if (selected) selection.tokens.add(token); else selection.tokens.delete(token);
-      options.clearMovementSelection();
+      clearMovement();
       if (identify && !showLinks.checked) pulse(token);
       syncSelection();
     }
@@ -108,7 +123,7 @@
           button.addEventListener('pointerleave', () => { if (!gesture) { hovered=null; schedule(); } });
           button.addEventListener('focus', () => { hovered=token; schedule(); });
           button.addEventListener('blur', () => { hovered=null; schedule(); });
-          button.addEventListener('click', event => { if (suppressClick || event.detail !== 0) return; selection.toggle(token); options.clearMovementSelection(); if (!showLinks.checked) pulse(token); syncSelection(); });
+          button.addEventListener('click', event => { if (suppressClick || event.detail !== 0) return; selection.toggle(token); clearMovement(); if (!showLinks.checked) pulse(token); syncSelection(); });
           button.addEventListener('contextmenu', event => event.preventDefault());
         }
         refreshToken(token);
@@ -155,7 +170,12 @@
       if (value === open) { if (value) refresh(); return; }
       open=value;stopGesture();hovered=null;
       bar.dataset.open=String(open);bar.inert=!open;bar.setAttribute('aria-hidden',String(!open));if (open) links.removeAttribute('hidden'); else links.setAttribute('hidden','');
-      if (open) { selection.add(transfer);refresh(); }
+      if (open) {
+        selection.add(transfer);
+        refresh();
+        const selected = options.getMapSelection?.();
+        if (selected?.length) followMap([...new Set([...selected, ...transfer])]);
+      }
       else { selection.clear();clearDrawings();if(frame)cancelAnimationFrame(frame);frame=0; }
     }
     function setOrientation(value) {
@@ -163,7 +183,7 @@
     }
     function inspect(tokens, focusToken) {
       if (!open) return;
-      selection.add(tokens.filter(token=>rows.has(token)));options.clearMovementSelection();syncSelection();
+      selection.add(tokens.filter(token=>rows.has(token)));clearMovement();syncSelection();
       const row=rows.get(focusToken);
       row?.button.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
       if (!showLinks.checked) pulse(focusToken);
@@ -242,7 +262,7 @@
       if(kind==='status' && value)status.value='';
       refresh();
     }));
-    return {setOpen,setOrientation,inspect,refresh,refreshToken,schedule,isOpen:()=>open,getSelected:()=>[...selection.tokens],selection};
+    return {setOpen,setOrientation,inspect,followMap,refresh,refreshToken,schedule,isOpen:()=>open,getSelected:()=>[...selection.tokens],selection};
   }
   const api={create,Selection,visibilityFade,planBatch,normalizeOpacity};
   if(typeof module!=='undefined' && module.exports)module.exports=api;else root.CommandBar=api;
