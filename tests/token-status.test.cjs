@@ -4,11 +4,11 @@ const script=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8').match(
 function source(name){const i=script.indexOf(`      function ${name}(`);return i<0?'':script.slice(i,script.indexOf('\n      }',i)+8);}
 function setup(){
   let timerId=0;const timers=new Map(),opened=new Set();
-  const makeToken=id=>({dataset:{tokenId:id,selected:'false'},captures:new Set(),
+  const makeToken=id=>({isConnected:true,dataset:{tokenId:id,selected:'false'},captures:new Set(),
     setPointerCapture(id){this.captures.add(id)},hasPointerCapture(id){return this.captures.has(id)},releasePointerCapture(id){this.captures.delete(id)},
     getBoundingClientRect:()=>({left:0,right:200,top:0,bottom:200})});
   const a=makeToken('soldados-01'),b=makeToken('soldados-02');
-  const c=vm.createContext({TOKEN_TYPES:{},tokenIds:new WeakMap(),tokenData:new Map(),tokenTapCandidates:new Map(),
+  const c=vm.createContext({browserPreferences:{role:'master'},isMasterMode:()=>true,TOKEN_TYPES:{},tokenIds:new WeakMap(),tokenData:new Map(),tokenTapCandidates:new Map(),
     TOKEN_TAP_MOVE_TOLERANCE:12,TOKEN_STATUS_HOLD_MS:400,state:{isMoving:false,touchMode:false},
     touchDeselectPointers:new Map(),hasPriorityTool:()=>false,selected:[],tokens:[a,b],
     movementHistory:[],movementRedoHistory:[],MOVEMENT_HISTORY_LIMIT:5,updateMovementHistoryUI(){},cancelTokenDeath(){},beginTokenDeath(){},
@@ -20,7 +20,7 @@ function setup(){
     window:{setTimeout(fn){const id=++timerId;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id)},
     performance:{now:()=>1000},statusLongClickToken:null,statusLongClickUntil:0,
     a,b,opened,timers});
-  for(const name of ['getTokenStatusOutline','registerTokenData','getTokenInfo','clearTokenSelection','openStatusForToken','releaseTokenPressPointer',
+  for(const name of ['canEditTokenLife','getTokenStatusOutline','registerTokenData','getTokenInfo','clearTokenSelection','openStatusForToken','releaseTokenPressPointer',
     'cancelTokenPress','cancelAllTokenPresses','beginTokenPress','moveTokenPress','endTokenPress'])vm.runInContext(source(name),c);
   assert.equal(vm.runInContext('typeof beginTokenPress',c),'function','token press classification is missing');
   vm.runInContext('registerTokenData(a);registerTokenData(b)',c);
@@ -162,6 +162,7 @@ test('status visuals are independent of movement selection, reused on reopen and
   assert.equal(c.tokenStatusPanels.size,1);assert.equal(c.tokenStatusLinks.children.length,2);
   assert.equal(c.a.dataset.selected,'false');assert.equal(c.tokenStatusSpectra.children.length,1);
   const panel=c.tokenStatusPanels.get('soldados-01');assert.equal(panel.life.textContent,'10.000');
+  assert.equal(panel.actions.hidden,false);c.browserPreferences.role='player';vm.runInContext('updateTokenHealthVisuals(a)',c);assert.equal(panel.actions.hidden,true);assert.equal(panel.subtract.disabled,true);assert.equal(panel.add.disabled,true);
   assert.equal(panel.link.attrs.stroke,`url(#${panel.spectrum.id})`);
   vm.runInContext('closeAllTokenStatus()',c);
   assert.equal(c.tokenStatusPanels.size,0);
@@ -173,7 +174,7 @@ test('health changes affect only the matching token, clamp at zero and reverse i
   const c=setup();c.tokenStatusPanels=new Map();c.scheduleTokenStatusPositions=()=>{};
   const css=new Map();c.a.style={setProperty:(key,value)=>css.set(key,value)};c.b.style={setProperty(){}};
   c.tokenLifeFormat=new Intl.NumberFormat('pt-BR');
-  const panel={life:{},subtract:{},add:{}};c.tokenStatusPanels.set('soldados-01',panel);
+  const panel={life:{},actions:{},subtract:{},add:{}};c.tokenStatusPanels.set('soldados-01',panel);
   for(const name of ['getTokenDamagePercent','updateTokenHealthVisuals','applyTokenLifeState','changeTokenLife'])vm.runInContext(source(name),c);
   for(let i=0;i<5;i++)vm.runInContext('changeTokenLife(a,-1000)',c);
   assert.equal(vm.runInContext('getTokenInfo(a).life',c),5000);assert.equal(css.get('--token-life-remaining'),'50%');
