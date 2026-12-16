@@ -2201,7 +2201,9 @@
         return (1 - Math.min(1, Math.max(0, info.life / info.maxLife))) * 100;
       }
 
-      function canEditTokenLife() { return browserPreferences.role === "master" && isMasterMode(); }
+      function canEditTokenLife() {
+        return browserPreferences.role === "master" && isMasterMode();
+      }
 
       function updateTokenHealthVisuals(token) {
         const info = getTokenInfo(token);
@@ -2329,9 +2331,16 @@
         scheduleTokenStatusPositions();
       }
 
+      function reconcileRemoteTokenLife(token, previousLife, life, visible) {
+        if (previousLife > 0 && life === 0) {
+          if (visible) beginTokenDeath(token);
+          else settleDeadToken(token);
+        } else if (previousLife === 0 && life > 0) cancelTokenDeath(token);
+      }
+
       function changeTokenLife(token, amount) {
         const info = getTokenInfo(token);
-        if (!canEditTokenLife() || !info || !token.isConnected || info.life <= 0 || state.isMoving) return false;
+        if (!canEditTokenLife() || !info || !token.isConnected || state.isMoving) return false;
         const beforeLife = info.life;
         const afterLife = Math.min(info.maxLife, Math.max(0, beforeLife + amount));
         if (beforeLife === afterLife) return false;
@@ -7778,10 +7787,7 @@
             if (image.getAttribute("src") !== source) image.src = source;
             updateTokenHealthVisuals(token);
             // A morte é uma mudança de vida, não uma exclusão. Não repetir em snapshots iguais.
-            if (previousLife > 0 && value.life === 0) {
-              if (token.parentElement === workspaceLayers && saved.id === activeSceneId) beginTokenDeath(token);
-              else settleDeadToken(token);
-            } else if (previousLife === 0 && value.life > 0) cancelTokenDeath(token);
+            reconcileRemoteTokenLife(token, previousLife, value.life, token.parentElement === workspaceLayers && saved.id === activeSceneId);
             const panel = tokenStatusPanels.get(value.id); if (panel) panel.status.textContent = value.status;
             return token;
           });
