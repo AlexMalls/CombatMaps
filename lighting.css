@@ -45,3 +45,9 @@
 .lighting-editor .light-remove{width:100%;color:var(--color-danger)}
 @media(max-width:600px){.lighting-dock{width:calc(100vw - 7rem);padding:var(--space-2)}.lighting-editor{width:min(14rem,calc(100vw - 2rem));padding:var(--space-3)}}
 @media(prefers-reduced-motion:reduce){.lighting-dock,.lighting-editor,.lighting-editor .light-switch,.lighting-editor .light-switch::before{transition:none!important;animation:none!important}}
+
+/* Preserve the existing bottom token dock, adding a fade for the exclusive handoff. */
+#token-dock{opacity:0;transition:height var(--duration-menu) var(--ease-interface),opacity var(--duration-menu) var(--ease-interface),visibility 0s var(--duration-menu)}
+#token-dock[data-open="true"]{opacity:1;transition-delay:0s}
+.lighting-editor header svg{width:18px;height:18px}
+@media(prefers-reduced-motion:reduce){#token-dock{transition:none!important}}
