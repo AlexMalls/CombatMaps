@@ -77,3 +77,10 @@
 .light-aim-guide .light-softness-track{stroke-opacity:.35;stroke-width:1;stroke-dasharray:2 4}
 .light-softness-handle::before{width:10px;height:10px;background:currentColor;border:2px solid var(--color-popup);box-shadow:0 0 0 1px currentColor,0 0 6px currentColor}
 .light-softness-handle:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
+
+/* The header moves only the card; its sliders and scrollable body keep their native gestures. */
+.lighting-editor header{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.lighting-editor header button{cursor:pointer}
+.lighting-editor.is-dragging,.lighting-editor.is-dragging header{cursor:grabbing}
+.lighting-editor header:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px;border-radius:4px}
+.lighting-editor-link{pointer-events:none}
