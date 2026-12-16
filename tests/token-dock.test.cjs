@@ -86,7 +86,7 @@ test('created units are fully initialized and undo/redo preserve canonical ident
  const node=tag=>({tag,children:[],dataset:{},attrs:{},style:{setProperty(){}},classList:{add(){},remove(){}},
   append(...children){this.children.push(...children);children.forEach(n=>{n.isConnected=true})},setAttribute(k,v){this.attrs[k]=v},addEventListener(){},remove(){this.isConnected=false},querySelector:()=>null});
  const layer=node('section');layer.clientWidth=480;layer.clientHeight=480;
- const c=context({document:{createElement:node},workspaceLayers:layer,tokenIds:new WeakMap(),TOKEN_RESIZE_ENABLED:false,
+ const c=context({canEditTokenLife:()=>true,document:{createElement:node},workspaceLayers:layer,tokenIds:new WeakMap(),TOKEN_RESIZE_ENABLED:false,
   movementHistory:[],movementRedoHistory:[],MOVEMENT_HISTORY_LIMIT:5,tokenDockStatus:{},
   initializeTokenDamage(t){t.damageInitialized=true},initializeTokenInteraction(t){t.interactionInitialized=true},updateTokenGeometry(t){t.positioned=true},
   updateMovementHistoryUI(){},cancelWorkspaceGestures(){},deselectToken(){},closeTokenStatus(){},updateAllTokens(){},debugLog(){}});
