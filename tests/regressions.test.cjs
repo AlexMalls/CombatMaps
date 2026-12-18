@@ -76,8 +76,9 @@ function gestureContext() {
     closeTokenActionMenu(){},finishDesktopCameraPan(){ctx.desktopCameraPan=null},
     moveLasso(){},finishLasso(){},cancelLasso(){}
   });
+  ctx.cameraPinchMetrics=null;
   for(const name of ['releaseWorkspacePointer','cancelBlockProjection','cancelPendingCanvasInteractions','finishFormationPlacement',
-    'cancelActiveLasso','cancelScheduledTouchBlockRender','resetTouchPairState','cancelWorkspaceGestures']) {
+    'cancelActiveLasso','cancelScheduledTouchBlockRender','endCameraPinch','resetTouchPairState','cancelWorkspaceGestures']) {
     vm.runInContext(source(name),ctx);
   }
   const blockStart=script.indexOf('      // Desktop: clique direito simples');

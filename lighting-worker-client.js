@@ -2,7 +2,7 @@
 'use strict';
 // One running frame + one replaceable pending frame. A slow worker never
 // builds a backlog; input and the token compositor remain independently live.
-function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=worldcache5'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
+function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=pinch6'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
  let worker=null,ready=false,failed=false,inflight=null,pending=null,latest=null,signature='',epoch=0,nextId=0,timeout=0,context=null,local=null,textureUrl=null,textureKey='',fallbackTexturePending='',fallbackTimer=0;
  function revokeTexture(){if(textureUrl)urlApi.revokeObjectURL(textureUrl);textureUrl=null;textureKey='';}
  function acceptTexture(data){
@@ -59,7 +59,7 @@ function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=
      context??=canvas.getContext('2d',{alpha:true});
      if(!context)throw Error('Canvas visível indisponível');
      if(canvas.width!==v.pixelWidth)canvas.width=v.pixelWidth;if(canvas.height!==v.pixelHeight)canvas.height=v.pixelHeight;
-     Object.assign(canvas.style,{left:v.left+'px',top:v.top+'px',width:v.pixelWidth/v.ratio+'px',height:v.pixelHeight/v.ratio+'px'});
+     Object.assign(canvas.style,{left:v.left+'px',top:v.top+'px',width:v.pixelWidth/v.ratio+'px',height:v.pixelHeight/v.ratio+'px',mixBlendMode:data.normalBlend?'normal':'multiply'});
      context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';context.clearRect(0,0,canvas.width,canvas.height);context.drawImage(bitmap,0,0);canvas.hidden=false;
     }
    }

@@ -209,7 +209,20 @@ function containedImageRect(rect,image){
 // darken operation. Per pixel min(gray_a,gray_b) == max(shadow opacity).
 // Do NOT blend transparent black stamps directly: that accumulates opacity.
 // No pixel reads, so remote/cloud image assets remain usable without CORS.
-function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.createElement('canvas'),cacheBytes=16*1024*1024,reuseParallel=false}={}){
+// Multiplying a grey shadow into an opaque map is mathematically identical
+// to overlaying black with alpha 1-grey. Bake this once for settled mobile
+// frames, so WebKit need not run a backdrop blend pass on every camera frame.
+function convertShadowAlpha(context,width,height){
+ try{
+  const frame=context.getImageData(0,0,width,height),pixels=frame.data;
+  for(let i=0;i<pixels.length;i+=4){
+   pixels[i+3]=Math.round(pixels[i+3]*(255-pixels[i])/255);
+   pixels[i]=pixels[i+1]=pixels[i+2]=0;
+  }
+  context.putImageData(frame,0,0);return true;
+ }catch{return false;} // A cross-origin Safari fallback may be tainted.
+}
+function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.createElement('canvas'),cacheBytes=16*1024*1024,reuseParallel=false,normalBlend=false}={}){
  const context=canvas.getContext('2d',{alpha:true}),stamp=makeCanvas(),scratch=stamp.getContext('2d'),coverage=makeCanvas(),coverageContext=coverage.getContext('2d'),cast=makeCanvas(),castContext=cast.getContext('2d'),sprites=new Map(),staticBase=makeCanvas(),staticContext=staticBase.getContext('2d'),staticBlockers=makeCanvas(),blockerContext=staticBlockers.getContext('2d');
  const castCache=new Map(),CAST_CACHE_BYTES=cacheBytes,templates=new Map(),TEMPLATE_BYTES=4*1024*1024;let castCacheBytes=0,castCacheScope='',templateBytes=0,templateBuilds=0,templateHits=0;
  let renderedKey='',staticKey='',staticDrawn=false,spriteRevision=0,lastStats={staticRebuilt:false,staticCasters:0,movingCasters:0};
@@ -372,10 +385,15 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
      const q=l.area,f=rectangleFeather(l);
      if(!rectangleContains(l,{left:p.left,top:p.top,width:p.right-p.left,height:p.bottom-p.top},f)){
       if(!f){
-       // Transform the hard rectangular mask about the light's center.
-       const [u,v]=rectangleAxes(l);scratch.save();
-       scratch.setTransform(ratio*u,ratio*v,-ratio*v,ratio*u,(l.x-left)*ratio-x0,(l.y-top)*ratio-y0);
-       scratch.fillStyle='#fff';scratch.fillRect(-q.width/2,-q.height/2,q.width,q.height);scratch.restore();
+       // Rasterize the hard boundary in an explicitly cleared mask before
+       // applying destination-in. This also avoids engines clearing a whole
+       // exactly-sized scratch surface for a transformed, partially clipped rect.
+       if(coverage.width<w)coverage.width=w;if(coverage.height<h)coverage.height=h;
+       const ctx=coverageContext,[u,v]=rectangleAxes(l);
+       ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.clearRect(0,0,w,h);
+       ctx.setTransform(ratio*u,ratio*v,-ratio*v,ratio*u,(l.x-left)*ratio-x0,(l.y-top)*ratio-y0);
+       ctx.fillStyle='#fff';ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);
+       scratch.setTransform(1,0,0,1,0,0);scratch.drawImage(coverage,0,0,w,h,0,0,w,h);
       }else for(const [a,b,size] of [[l.axisX,l.axisY,q.width],[-l.axisY,l.axisX,q.height]]){
        const g=scratch.createLinearGradient(l.x-a*size/2,l.y-b*size/2,l.x+a*size/2,l.y+b*size/2);
        for(let i=0;i<=6;i++)g.addColorStop(f*i/6,'rgba(255,255,255,'+smooth(i/6)+')');
@@ -461,6 +479,8 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
    context.drawImage(staticBlockers,0,0);drawBlockers(context,dynamic,view);
   }
   context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';canvas.hidden=!(staticDrawn||result.drawn);
+  canvas.shadowNormalBlend=!!(normalBlend&&cacheCasts&&!mobile.length&&!canvas.hidden&&convertShadowAlpha(context,W,H));
+  if(canvas.style)canvas.style.mixBlendMode=canvas.shadowNormalBlend?'normal':'multiply';
  }
  return {render,clear,stats:()=>({...lastStats,...(reuseParallel?{templateBuilds,templateHits}:{})})};
 }
@@ -652,7 +672,11 @@ function create(o){
  let textureState=null;
  const optimized=!!o.lowPower?.();
  if(optimized)workspace.dataset.optimizedLighting='true';
- const fallback=()=>createShadowRenderer(o.shadowCanvas,schedule,{cacheBytes:optimized?6*1024*1024:16*1024*1024,reuseParallel:optimized});
+ const cameraRaster=optimized&&root.CombatCameraRaster?(()=>{
+  const canvas=document.createElement('canvas');canvas.className='camera-token-raster';canvas.hidden=true;canvas.setAttribute('aria-hidden','true');workspace.prepend(canvas);
+  return root.CombatCameraRaster.create({canvas,onVisibility:visible=>{workspace.dataset.cameraRaster=String(visible);}});
+ })():null;
+ const fallback=()=>createShadowRenderer(o.shadowCanvas,schedule,{cacheBytes:optimized?6*1024*1024:16*1024*1024,reuseParallel:optimized,normalBlend:optimized});
  const shadowRenderer=o.shadowCanvas?(optimized&&root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,fallback,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  const rectangleControls=by('light-rectangle-controls'),rectangleWidth=by('light-rectangle-width'),rectangleWidthNumber=by('light-rectangle-width-number'),rectangleHeight=by('light-rectangle-height'),rectangleHeightNumber=by('light-rectangle-height-number'),radiusControls=by('light-radius-controls'),apertureControls=by('light-aperture-controls'),distanceControls=by('light-distance-controls'),shadowDynamicControls=by('light-shadow-dynamic-controls');
@@ -847,6 +871,29 @@ function create(o){
   }
   token.dataset.lit='true';lit.add(token);
  }
+ // The preview is built once after a stable scene update, never in response
+ // to the camera. It is discarded for moving/death-animation tokens so even
+ // remote gameplay remains live during a simultaneous pinch.
+ function prepareCameraRaster(world,texture,shadowLights,interactive){
+  if(!cameraRaster)return;
+  if(interactive||loading||o.isMoving()||drag||aimDrag||softDrag){cameraRaster.request(null);return;}
+  const textureKey=JSON.stringify([lightingKey,world.width,world.height]);
+  if(activeLights.length&&texture?.key!==textureKey){cameraRaster.request(null);return;}
+  const origin=o.origin(),cell=o.cell(),showDamage=document.documentElement.dataset.showTokenDamage!=='false',art=[];
+  for(const token of workspace.querySelectorAll(':scope > [data-type="token"]')){
+   if(token.dataset.dead==='true'||token.dataset.positioned!=='true')continue;
+   if(token.dataset.deathPhase||token.classList.contains('token--moving')||token.classList.contains('token--remote-moving')||o.tokenMoving?.(token)){cameraRaster.request(null);return;}
+   const image=token.querySelector('.token__image'),grid=o.tokenGrid(token);
+   if(!image?.complete||!image.naturalWidth||!image.naturalHeight){cameraRaster.request(null);return;}
+   const rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
+   const life=parseFloat(token.style.getPropertyValue('--token-life-remaining')||'100');
+   art.push({image,rect,damage:showDamage?clamp(1-life/100,0,1):0});
+  }
+  if(!art.length){cameraRaster.request(null);return;}
+  const dropShadow=!shadowLights.length;
+  const key=JSON.stringify([sceneId,world,texture?.url,dropShadow,art.map(({image,rect,damage})=>[image.currentSrc||image.src,image.naturalWidth,image.naturalHeight,rect,damage])]);
+  cameraRaster.request({key,world,tokens:art,textureUrl:texture?.url||null,dropShadow});
+ }
  function render(time=0){
   frame=0;const scene=getScene(),items=scene?.lights||[],cell=o.cell();
   if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey='';textureState=null;shadowRenderer?.clear();}
@@ -867,7 +914,7 @@ function create(o){
   renderMarkers(items);renderAim();if(!editor.hidden)positionEditor();
   const shadowLights=activeLights.filter(castsShadows);
   if(shadowRenderer)workspace.dataset.dynamicShadows=String(shadowLights.length>0);
-  if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();return;}
+  if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();cameraRaster?.request(null);return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera(),world=o.world();
   const texture=optimized&&textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
   const tokenLightKey=texture?'texture:'+texture.url:lightingKey;
@@ -902,10 +949,11 @@ function create(o){
   // Animation itself stays on the compositor. Lighting has its own adaptive
   // budget and catches up to the exact full-quality destination when idle.
   motionInterval=Math.max(coarse?(compatibility?50:32):28,Math.min(120,Math.ceil(cost*1.75)),movingCount*shadowLights.length>100?65:0);
+  prepareCameraRaster(world,texture,shadowLights,interactive);
   if(moving)scheduleMotion();
  }
  let motionInterval=33;
- function schedule(){if(frame&&!motionFrame)return;if(frame)cancelAnimationFrame(frame);motionFrame=false;frame=requestAnimationFrame(render);}
+ function schedule(){cameraRaster?.suspend();if(frame&&!motionFrame)return;if(frame)cancelAnimationFrame(frame);motionFrame=false;frame=requestAnimationFrame(render);}
  function scheduleMotion(){if(!frame){motionFrame=true;frame=requestAnimationFrame(time=>{frame=0;motionFrame=false;if(time-lastMotion<motionInterval){scheduleMotion();return;}lastMotion=time;render(time);});}}
  // Camera-only changes are composited with the existing world raster. Keep
  // screen-space editing handles aligned, but never scan tokens or queue a
@@ -940,7 +988,7 @@ function create(o){
  by('light-remove').addEventListener('click',()=>{if(!canEdit()||!current())return;const scene=getScene();scene.lights=scene.lights.filter(l=>l.id!==selected);editorPositions.delete(editorPositionKey());closeEditor();schedule();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&canEdit()&&(selected||dockSwitch.requested('lights'))){if(selected){closeEditor();markerKey=listKey='';schedule();}else dockSwitch.request('lights',false);e.preventDefault();e.stopImmediatePropagation();}},true);
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
- return {schedule,cameraChanged,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
+ return {schedule,cameraChanged,setCameraGesture:active=>cameraRaster?.setActive(active),refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

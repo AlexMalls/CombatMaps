@@ -12,3 +12,19 @@ function cameraContext(){const viewport={width:844,height:390},initial=geometry.
 test('mouse wheel zoom stays anchored to the same world point on a fitted phone viewport',()=>{const c=cameraContext(),before=c.clientToWorkspaceLayer(400,195);assert.equal(c.zoomCameraAtClient(1.5,400,195),true);const after=c.clientToWorkspaceLayer(400,195);assert.ok(Math.abs(before.x-after.x)<1e-8);assert.ok(Math.abs(before.y-after.y)<1e-8);assert.equal(c.state.cameraZoom,1.5)});
 test('touch pinch shares the effective scene scale and preserves its world anchor',()=>{const c=cameraContext(),anchor=c.clientToWorkspaceLayer(400,195),candidate={cameraActive:true,cameraAnchor:anchor,startDistance:100,startZoom:1,startCentroid:{x:400,y:195}};c.updateTouchCameraGesture(candidate,{x:400,y:195});const after=c.clientToWorkspaceLayer(400,195);assert.equal(c.state.cameraZoom,2);assert.ok(Math.abs(anchor.x-after.x)<1e-8);assert.ok(Math.abs(anchor.y-after.y)<1e-8)});
 test('grid lines remain one screen pixel after scene fit and zoom',()=>{for(const scale of [.2,.75,1,2]){const values={},c=vm.createContext({cameraTransformFrame:1,state:{cameraX:0,cameraY:0},getCameraScale:()=>scale,cameraStage:{style:{}},grid:{style:{setProperty(k,v){values[k]=v}}},renderMovementGuides(){},scheduleTokenStatusPositions(){}});vm.runInContext(source('renderCameraTransform'),c);c.renderCameraTransform();assert.ok(Math.abs(parseFloat(values['--grid-stroke'])*scale-1)<1e-8)}});
+test('pinch uses the cached world and viewport geometry instead of forcing layout on each pointer move',()=>{
+ const c=cameraContext(),initial=c.clientToWorkspaceLayer(400,195),viewport={width:844,height:390};
+ const candidate={cameraActive:true,cameraAnchor:initial,startDistance:100,startZoom:1,startCentroid:{x:400,y:195},cameraMetrics:{left:0,top:0,world,viewport,fit:geometry.fitScale(world,viewport)}};
+ c.getCameraScale=()=>{throw Error('unexpected layout read')};c.cameraViewportPoint=()=>{throw Error('unexpected viewport read')};c.clampCameraPosition=()=>{throw Error('unexpected clamping layout read')};
+ for(let i=0;i<60;i++){c.getTouchPairDistance=()=>100+i;c.updateTouchCameraGesture(candidate,{x:400,y:195});}
+ const scale=geometry.fitScale(world,viewport)*c.state.cameraZoom;
+ assert.ok(Math.abs((400-c.state.cameraX)/scale-initial.x)<1e-8);
+ assert.ok(Math.abs((195-c.state.cameraY)/scale-initial.y)<1e-8);
+});
+test('pinch moves only the cached camera transform and restores grid strokes on release',()=>{
+ const writes=[],c=vm.createContext({cameraTransformFrame:1,cameraPinchMetrics:{fit:.5},state:{cameraX:-100,cameraY:-60,cameraZoom:2},cameraStage:{style:{}},grid:{style:{setProperty:(k,v)=>writes.push([k,v])}},lightingController:{cameraChanged(){}},getCameraScale:()=>1,renderMovementGuides(){},scheduleTokenStatusPositions(){}});
+ vm.runInContext(source('renderCameraTransform'),c);
+ for(let i=0;i<60;i++){c.state.cameraZoom=2+i/60;c.renderCameraTransform();}
+ assert.equal(writes.length,0);assert.match(c.cameraStage.style.transform,/translate3d/);
+ c.cameraPinchMetrics=null;c.renderCameraTransform();assert.deepEqual(writes,[['--grid-stroke','1px']]);
+});

@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=worldcache5">
+  <link rel="stylesheet" href="lighting.css?v=pinch6">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1963,8 +1963,9 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="lighting-worker-client.js?v=worldcache5"></script>
-  <script src="lighting.js?v=worldcache5"></script>
+  <script src="camera-raster.js?v=pinch6"></script>
+  <script src="lighting-worker-client.js?v=pinch6"></script>
+  <script src="lighting.js?v=pinch6"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js?v=motion3"></script>
   <script src="token-motion.js?v=motion3"></script>
@@ -2231,7 +2232,11 @@
       function updateTokenHealthVisuals(token) {
         const info = getTokenInfo(token);
         if (!info) return;
-        token.style.setProperty("--token-life-remaining", `${100 - getTokenDamagePercent(info)}%`);
+        const remaining = `${100 - getTokenDamagePercent(info)}%`;
+        if(token.style.getPropertyValue?.("--token-life-remaining")!==remaining){
+          token.style.setProperty("--token-life-remaining",remaining);
+          if(typeof lightingController!=="undefined")lightingController?.schedule();
+        }
         if (typeof commandBar !== "undefined") commandBar?.refreshToken(token);
         const panel = tokenStatusPanels.get(info.id);
         if (panel) {
@@ -3880,7 +3885,11 @@
         toolsTrigger.setAttribute("aria-expanded", String(state.toolsOpen));
         toolsPanel.inert = !state.toolsOpen;
         document.documentElement.dataset.priorityTool = hasPriorityTool() ? state.activeTool : "";
-        document.documentElement.dataset.showTokenDamage = String(state.visualTools.has("heart"));
+        const showDamage=String(state.visualTools.has("heart"));
+        if(document.documentElement.dataset.showTokenDamage!==showDamage){
+          document.documentElement.dataset.showTokenDamage=showDamage;
+          if(typeof lightingController!=="undefined")lightingController?.schedule();
+        }
         toolButtons.forEach(button => {
           const id = button.dataset.tool;
           const type = TOOL_DEFINITIONS[id].type;
@@ -4632,6 +4641,7 @@
       const CAMERA_MAX_ZOOM = 4;
       const CAMERA_WHEEL_RATE = 0.00155;
       let cameraTransformFrame = 0;
+      let cameraPinchMetrics = null;
 
       function clamp(value, min, max) {
         return Math.min(max, Math.max(min, value));
@@ -4654,11 +4664,32 @@
 
       function renderCameraTransform() {
         cameraTransformFrame = 0;
-        grid.style.setProperty("--grid-stroke", `${1 / getCameraScale()}px`);
-        cameraStage.style.transform = `translate(${state.cameraX}px, ${state.cameraY}px) scale(${getCameraScale()})`;
+        const metrics=typeof cameraPinchMetrics!=="undefined"?cameraPinchMetrics:null;
+        const scale=metrics?metrics.fit*state.cameraZoom:getCameraScale();
+        // While pinching the grid scales with the existing paint. Restore
+        // its exact one-screen-pixel stroke once the gesture ends.
+        if(!metrics)grid.style.setProperty("--grid-stroke", `${1 / scale}px`);
+        cameraStage.style.transform = `translate3d(${state.cameraX}px, ${state.cameraY}px, 0) scale(${scale})`;
         if(typeof lightingController!=="undefined")lightingController?.cameraChanged();
         scheduleTokenStatusPositions();
-        renderMovementGuides();
+        if(!metrics)renderMovementGuides();
+      }
+
+      function beginCameraPinch(candidate) {
+        const rect=cameraViewport.getBoundingClientRect(),world=getWorldDimensions();
+        const viewport={width:cameraViewport.clientWidth,height:cameraViewport.clientHeight};
+        cameraPinchMetrics={left:rect.left,top:rect.top,world,viewport,fit:WorldGeometry.fitScale(world,viewport)};
+        candidate.cameraMetrics=cameraPinchMetrics;
+        cameraStage.dataset.pinching="true";
+        lightingController?.setCameraGesture(true);
+      }
+
+      function endCameraPinch() {
+        if(!cameraPinchMetrics)return;
+        cameraPinchMetrics=null;
+        delete cameraStage.dataset.pinching;
+        lightingController?.setCameraGesture(false);
+        scheduleCameraTransform();
       }
 
       function scheduleCameraTransform() {
@@ -4666,9 +4697,10 @@
         cameraTransformFrame = requestAnimationFrame(renderCameraTransform);
       }
 
-      function setCameraTransform(zoom, x, y) {
+      function setCameraTransform(zoom, x, y, metrics = null) {
         const nextZoom = clamp(zoom, CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM);
-        const position = clampCameraPosition(x, y, nextZoom);
+        const position = metrics?WorldGeometry.clampCamera(metrics.world,metrics.viewport,nextZoom,x,y):clampCameraPosition(x, y, nextZoom);
+        if(metrics&&Math.abs(nextZoom-state.cameraZoom)<1e-7&&Math.abs(position.x-state.cameraX)<.001&&Math.abs(position.y-state.cameraY)<.001)return;
         state.cameraZoom = nextZoom;
         state.cameraX = position.x;
         state.cameraY = position.y;
@@ -5304,6 +5336,7 @@
       }
 
       function renderMovementGuides() {
+        if(!gridPointMarkers.length&&!movementGuidesLayer.childElementCount)return;
         const order=getSelectionReferenceOrder();
         const moves=gridPointMarkers.flatMap((marker,index)=>{
           const token=order[marker.selectionIndex??index];
@@ -6710,6 +6743,7 @@
         }
         if (candidate?.cameraActive) {
           candidate.cameraActive = false;
+          endCameraPinch();
         }
         if (candidate) {
           candidate.valid = false;
@@ -6722,6 +6756,7 @@
       }
 
       function resetTouchPairState(reason = "reset") {
+        endCameraPinch();
         cancelScheduledTouchBlockRender();
         if (blockProjectionSession?.pointerType === "touch") finishBlockProjection(true);
         const pointerIds = [...touchDeselectPointers.keys()];
@@ -6747,11 +6782,14 @@
           CAMERA_MIN_ZOOM,
           CAMERA_MAX_ZOOM
         );
-        const viewportPoint = cameraViewportPoint(centroid.x, centroid.y);
+        const metrics=candidate.cameraMetrics;
+        const viewportPoint=metrics?{x:centroid.x-metrics.left,y:centroid.y-metrics.top}:cameraViewportPoint(centroid.x,centroid.y);
+        const scale=metrics?metrics.fit*zoom:getCameraScale(zoom);
         setCameraTransform(
           zoom,
-          viewportPoint.x - candidate.cameraAnchor.x * getCameraScale(zoom),
-          viewportPoint.y - candidate.cameraAnchor.y * getCameraScale(zoom)
+          viewportPoint.x-candidate.cameraAnchor.x*scale,
+          viewportPoint.y-candidate.cameraAnchor.y*scale,
+          metrics
         );
         candidate.cameraMoved = candidate.cameraMoved ||
           Math.abs(zoom - candidate.startZoom) > 0.006 ||
@@ -6835,6 +6873,7 @@
             candidate.startZoom = state.cameraZoom;
             candidate.cameraAnchor = clientToWorkspaceLayer(candidate.startCentroid.x, candidate.startCentroid.y);
             candidate.cameraActive = true;
+            beginCameraPinch(candidate);
             // Depois que a intenção de dois dedos existe, capturamos ambos os
             // ponteiros — inclusive se o primeiro começou sobre um token.
             candidate.ids.forEach(id => {
@@ -6899,7 +6938,7 @@
         candidate.maxPointerTravel = Math.max(candidate.maxPointerTravel, getTouchPairMaxTravel(candidate));
 
         if (candidate.mode === "camera") {
-          if (candidate.valid && candidate.cameraActive && !hasSelectedToken()) {
+          if (candidate.valid && candidate.cameraActive && !state.selectionOrder.length) {
             updateTouchCameraGesture(candidate, centroid);
             if (event.cancelable) event.preventDefault();
           }
@@ -6962,6 +7001,7 @@
           if (centroid && !cancelled) updateTouchCameraGesture(candidate, centroid);
           candidate.cameraActive = false;
           candidate.valid = false;
+          endCameraPinch();
         }
 
         touchDeselectPointers.delete(event.pointerId);
@@ -7557,6 +7597,7 @@
       visibleCheckbox.addEventListener("change", () => setVisible(visibleCheckbox.checked));
       absoluteCheckbox.addEventListener("change", () => setAbsolute(absoluteCheckbox.checked));
       function handleWorkspaceResize() {
+        if(cameraPinchMetrics)cancelTouchPairGesture("viewport redimensionado");
         window.clearTimeout(workspaceResizeTimer);
         if (state.isMoving) {
           workspaceResizeTimer = window.setTimeout(handleWorkspaceResize, 100);

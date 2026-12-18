@@ -112,3 +112,10 @@
  left:0;top:0;width:100%;height:100%;object-fit:contain;transform:none;filter:drop-shadow(0 3px 3px rgb(0 0 0 / 50%));
 }
 .workspace-layers[data-optimized-lighting="true"][data-dynamic-shadows="true"] .token__image{filter:none}
+
+/* Pinch fast path: the temporary token raster keeps all visual effects, but
+   avoids per-token mask and screen-blending work on the compositor. */
+.camera-token-raster{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.camera-token-raster[hidden]{display:none!important}
+.workspace-layers[data-camera-raster="true"]>[data-type="token"] :is(.token__image,.token__illumination,.token__damage){visibility:hidden!important}
+.camera-stage[data-pinching="true"]{will-change:transform}

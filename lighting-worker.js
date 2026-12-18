@@ -1,7 +1,7 @@
 /* Background renderer: no DOM, no project writes. A failed capability or image
    request returns an error so the page can use its existing compatible engine. */
 'use strict';
-importScripts('lighting.js?v=worldcache5');
+importScripts('lighting.js?v=pinch6');
 const L=self.CombatLighting;
 let renderer,shadowCanvas,textureKey='',busy=false;
 const images=new Map(),MAX_IMAGES=36;
@@ -24,7 +24,7 @@ async function imageFor(desc){
 try{
  if(typeof OffscreenCanvas!=='function'||typeof createImageBitmap!=='function')throw Error('Canvas em worker indisponível');
  shadowCanvas=makeCanvas();if(!shadowCanvas.getContext('2d')||typeof shadowCanvas.transferToImageBitmap!=='function')throw Error('Transferência de quadro indisponível');
- renderer=L.createShadowRenderer(shadowCanvas,()=>{},{makeCanvas,cacheBytes:8*1024*1024,reuseParallel:true});
+ renderer=L.createShadowRenderer(shadowCanvas,()=>{},{makeCanvas,cacheBytes:8*1024*1024,reuseParallel:true,normalBlend:true});
  self.postMessage({type:'ready'});
 }catch(error){self.postMessage({type:'error',message:String(error.message||error)});}
 self.onmessage=async({data:job})=>{
@@ -46,7 +46,7 @@ self.onmessage=async({data:job})=>{
   renderer.render(job.lights,tokens,job.view,job.lightingKey,{cacheCasts:job.cacheCasts,forceFrame:true});
   const hidden=!!shadowCanvas.hidden;
   const bitmap=hidden?null:shadowCanvas.transferToImageBitmap();
-  const message={type:'frame',id:job.id,epoch:job.epoch,view:job.view,hidden,bitmap};
+  const message={type:'frame',id:job.id,epoch:job.epoch,view:job.view,hidden,bitmap,normalBlend:!!shadowCanvas.shadowNormalBlend};
   self.postMessage(message,bitmap?[bitmap]:[]);
  }catch(error){self.postMessage({type:'error',id:job.id,epoch:job.epoch,message:String(error.message||error)});}
  finally{while(images.size>MAX_IMAGES){const first=images.keys().next().value;release(images.get(first));images.delete(first);}busy=false;}

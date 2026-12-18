@@ -164,3 +164,16 @@ test('a stationary full-map shadow bitmap is reused until a token or light actua
  r.render(lights,[token],view,'static');assert.ok(draws>first);assert.equal(px(565,151)[0],255);assert.ok(px(565,231)[0]<100);
  const after=draws;r.render(Lighting.prepare([{...spec,direction:180}],48),[token],view,'rotation');assert.ok(draws>after);assert.equal(px(565,231)[0],255);assert.ok(px(460,231)[0]<100);
 });
+
+test('mobile settled shadows use normal alpha blending and moving shadows use the original max-opacity compositor',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,makeCanvas=()=>{const c=createCanvas(32,32);c.style={};return c;};
+ const c=makeCanvas(),r=Lighting.createShadowRenderer(c,()=>{},{makeCanvas,reuseParallel:true,normalBlend:true});
+ const art=createCanvas(40,40);art.getContext('2d').fillRect(8,8,24,24);const image=await loadImage(art.toBuffer('image/png'));
+ const world={width:480,height:300},view=Lighting.shadowWorldViewport(world,1),token={image,rect:{left:100,top:80,width:40,height:40},moving:false};
+ const spec={id:'a',type:'cylindrical',x:220,y:140,width:8,height:5,direction:0,softness:0,color:'#ffffff',intensity:100,enabled:true,shadowHeight:0,shadowDefinition:100};
+ const l=Lighting.prepare([spec],48),px=(x,y)=>[...c.getContext('2d').getImageData(x,y,1,1).data];
+ r.render(l,[token],view,'static');assert.equal(c.style.mixBlendMode,'normal');assert.equal(px(155,111)[0],0);assert.ok(px(155,111)[3]>150);assert.equal(px(440,290)[3],0);
+ const first=px(155,111);r.render(l,[token],view,'static');assert.deepEqual(px(155,111),first);
+ token.moving=true;token.rect.left+=48;r.render(l,[token],view,'static');assert.equal(c.style.mixBlendMode,'multiply');assert.equal(px(440,290)[0],255);
+ token.moving=false;r.render(l,[token],view,'static');assert.equal(c.style.mixBlendMode,'normal');assert.ok(px(203,111)[3]>150);
+});
