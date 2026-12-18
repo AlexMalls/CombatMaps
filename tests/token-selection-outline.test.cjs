@@ -33,3 +33,13 @@ test('a newly replaced image invalidates the previous outline and inaccessible a
  controller.update(token);assert.equal(token.dataset.selectionOutline,undefined);assert.equal(queue.length,0);
  image.complete=true;controller.update(token);queue.shift()();await Promise.resolve();await Promise.resolve();assert.equal(token.dataset.selectionOutline,undefined);
 });
+
+test('external contour uses rounded Bézier corners instead of pixel stair-steps, retaining one closed path',()=>{
+ const w=224,h=168,a=rgba(w,h,(x,y)=>x>20&&x<204&&y<148&&y>20+(x%12<6?3:0));
+ const o=O.makeOutline(a,w,h);
+ assert.equal((o.path.match(/M/g)||[]).length,1);
+ assert.equal((o.path.match(/Z/g)||[]).length,1);
+ assert.equal((o.path.match(/Q/g)||[]).length,o.points.length);
+ assert.ok(o.points.length<30,'minor pixel-level dents should not survive the smoothed envelope');
+ assert.ok(inside(o.points,112,84));
+});

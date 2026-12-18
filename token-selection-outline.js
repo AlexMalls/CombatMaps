@@ -67,7 +67,7 @@
   const area=pts=>Math.abs(pts.reduce((sum,p,i)=>sum+p[0]*pts[(i+1)%pts.length][1]-p[1]*pts[(i+1)%pts.length][0],0));
   return loops.sort((a,b)=>area(b)-area(a))[0]||[];
  }
- function simplify(points,tolerance=.8){
+ function simplify(points,tolerance=1.5){
   if(points.length<4)return points;
   const p=points.concat([points[0]]),keep=new Uint8Array(p.length);keep[0]=keep[p.length-1]=1;
   function segment(a,b){const ax=p[a][0],ay=p[a][1],dx=p[b][0]-ax,dy=p[b][1]-ay,len=dx*dx+dy*dy;let max=tolerance*tolerance,k=-1;
@@ -75,6 +75,15 @@
    if(k>=0){keep[k]=1;segment(a,k);segment(k,b);}
   }
   segment(0,p.length-1);return p.slice(0,-1).filter((_,i)=>keep[i]);
+ }
+ function roundedPath(points,radius){
+  const format=p=>p.map(v=>Math.round(v*100)/100).join(' ');
+  const towards=(a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy),t=length?Math.min(.5,radius/length):0;return [a[0]+dx*t,a[1]+dy*t];};
+  const entries=points.map((p,i)=>towards(p,points[(i+points.length-1)%points.length]));
+  const exits=points.map((p,i)=>towards(p,points[(i+1)%points.length]));
+  let path='M'+format(entries[0]);
+  for(let i=0;i<points.length;i++){if(i)path+='L'+format(entries[i]);path+='Q'+format(points[i])+' '+format(exits[i]);}
+  return path+'Z';
  }
  function makeOutline(rgba,width,height){
   if(!width||!height)return null;
@@ -84,7 +93,7 @@
   if(!raw.some(Boolean))return null;
   // Join nearby soldiers and small concavities into one formation boundary.
   // Far-apart islands use a single enclosing hull, not separate outlines.
-  const max=Math.max(width,height),r=Math.max(2,Math.round(max*.025));
+  const max=Math.max(width,height),r=Math.max(2,Math.round(max*.045));
   // Additional workspace for the closing radius prevents clipping near the border.
   const extra=Math.max(r,Math.round(max*.10)),ew=w+2*extra,eh=h+2*extra,extended=new Uint8Array(ew*eh);
   for(let y=0;y<h;y++)extended.set(raw.subarray(y*w,(y+1)*w),(y+extra)*ew+extra);
@@ -92,11 +101,14 @@
   if(!single(joined,ew,eh))joined=close(extended,ew,eh,extra);
   const merged=new Uint8Array(w*h);
   for(let y=0;y<h;y++)merged.set(joined.subarray((y+extra)*ew+extra,(y+extra)*ew+extra+w),y*w);
-  const d=distance(merged,w,h,1),expanded=Uint8Array.from(d,v=>+(v<=6));
+  const d=distance(merged,w,h,1),expanded=Uint8Array.from(d,v=>+(v<=9));
   const mask=fillHoles(expanded,w,h),connected=single(mask,w,h);
   const points=simplify(connected?exteriorPath(mask,w,h):convexHull(mask,w,h));
   if(points.length<3)return null;
-  const path='M'+points.map(p=>p.join(' ')).join('L')+'Z';
+  // Round the exterior with actual Bézier curves rather than a chain of
+  // pixel-derived straight segments. Cap the rounding distance so long
+  // sides and major silhouette features stay close to their original shape.
+  const path=roundedPath(points,Math.max(1.5,max*.022));
   return {path,width:w,height:h,displayWidth:w*100/max,displayHeight:h*100/max,points};
  }
  function svgUrl(outline){
