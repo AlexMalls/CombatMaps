@@ -148,14 +148,62 @@ const SOLDIER_CONTACTS=[
  [138,324,126,414],[242,333,226,437],[505,332,505,427],[45,388,50,494],
  [154,444,164,575],[280,456,270,580],[382,401,389,587],[554,432,568,573]
 ].map(([hx,hy,fx,fy])=>({hx:hx/600,hy:hy/599,fx:fx/600,fy:fy/599}));
+// Tropa_Leve is a 36-person animated formation. Connected alpha alone
+// merges many adjacent troops (20 blobs in the poster). Map each real head
+// and ground contact in the source artwork, independently of light height,
+// animation frame, and the overview/detail raster resolution.
+const TROPA_LEVE_CONTACTS=[
+ [57,75,84,185],[142,142,137,246],[190,106,203,209],[278,96,291,197],[365,64,361,145],[423,44,429,146],
+ [476,110,505,206],[558,89,572,171],[636,85,656,174],[742,66,751,163],[706,153,716,241],[796,147,822,276],
+ [390,145,394,273],[66,207,62,304],[190,235,188,347],[263,205,271,300],[325,256,333,390],[452,238,461,366],
+ [549,182,565,291],[646,201,659,309],[775,251,782,345],[93,309,63,455],[155,376,163,506],[243,305,243,416],
+ [414,352,406,490],[527,290,540,400],[623,306,625,409],[706,323,720,434],[805,355,812,461],[96,477,114,626],
+ [238,488,245,637],[300,414,303,527],[365,503,369,613],[487,415,474,627],[646,419,648,564],[746,430,753,621]
+].map(([hx,hy,fx,fy])=>({hx:(hx+.5)/864,hy:(hy+.5)/648,fx:(fx+.5)/864,fy:(fy+.5)/648}));
 function formationContacts(src){
  if(typeof src!=='string')return null;
  let path=src.split(/[?#]/)[0];try{path=decodeURIComponent(path);}catch{}
- return /(?:^|\/)Soldados 01 PNG\.png$/i.test(path)?SOLDIER_CONTACTS:null;
+ return /(?:^|\/)Soldados 01 PNG\.png$/i.test(path)?SOLDIER_CONTACTS:/(?:^|\/)Tropa_Leve\.webp$/i.test(path)?TROPA_LEVE_CONTACTS:null;
 }
-function pointSegmentDistance(x,y,c){
- const dx=c.fx-c.hx,dy=c.fy-c.hy,t=clamp(((x-c.hx)*dx+(y-c.hy)*dy)/(dx*dx+dy*dy||1),0,1);
- return (x-c.hx-t*dx)**2+(y-c.hy-t*dy)**2;
+function pointSegmentDistance(x,y,c,aspect=1){
+ const dx=(c.fx-c.hx)*aspect,dy=c.fy-c.hy,ox=(x-c.hx)*aspect,oy=y-c.hy,t=clamp((ox*dx+oy*dy)/(dx*dx+dy*dy||1),0,1);
+ return (ox-t*dx)**2+(oy-t*dy)**2;
+}
+// Preserve the whole equipment/body silhouette of a separated soldier.
+// For touching silhouettes, retain the nearest-body partition, rather than
+// allowing one connected mass to acquire a single foot at its bottom.
+function refineFormationLabels(alpha,w,h,labels,contacts){
+ const regions=new Int32Array(w*h);regions.fill(-1);const queue=new Int32Array(w*h),owners=[];
+ for(let seed=0;seed<regions.length;seed++){
+  if(regions[seed]>=0||alpha[seed*4+3]<96)continue;
+  const id=owners.length;owners.push(new Set());let head=0,tail=1;queue[0]=seed;regions[seed]=id;
+  while(head<tail){
+   const i=queue[head++],x=i%w,y=Math.floor(i/w);
+   for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){
+    const j=yy*w+xx;if(regions[j]<0&&alpha[j*4+3]>=96){regions[j]=id;queue[tail++]=j;}
+   }
+  }
+ }
+ for(let i=0;i<contacts.length;i++){
+  const c=contacts[i];for(const t of [0,.15,.35,.58,.8,1]){
+   const x=clamp(Math.floor((c.hx+(c.fx-c.hx)*t)*w),0,w-1),y=clamp(Math.floor((c.hy+(c.fy-c.hy)*t)*h),0,h-1),region=regions[y*w+x];
+   if(region>=0)owners[region].add(i);
+  }
+ }
+ const single=owners.map(set=>set.size===1?set.values().next().value:-1);
+ for(let i=0;i<regions.length;i++){const owner=single[regions[i]];if(owner>=0)labels[i]=owner;}
+ // If a moving foot leaves its reference pixel, snap only within that
+ // soldier's small local contact neighborhood, never to a neighboring body.
+ return contacts.map((c,i)=>{
+  const x=clamp(Math.floor(c.fx*w),0,w-1),y=clamp(Math.floor(c.fy*h),0,h-1),radius=Math.max(1,Math.min(4,Math.ceil((c.fy-c.hy)*h*.075)));
+  if(alpha[(y*w+x)*4+3]>=96&&labels[y*w+x]===i)return c;
+  let best=Infinity,foot=null;
+  for(let yy=Math.max(0,y-radius);yy<=Math.min(h-1,y+radius);yy++)for(let xx=Math.max(0,x-radius);xx<=Math.min(w-1,x+radius);xx++){
+   const j=yy*w+xx;if(labels[j]!==i||alpha[j*4+3]<96)continue;
+   const dist=(xx+.5-c.fx*w)**2+(yy+.5-c.fy*h)**2;if(dist<best){best=dist;foot={...c,fx:(xx+.5)/w,fy:(yy+.5)/h};}
+  }
+  return foot||c;
+ });
 }
 // Extract separate alpha components for arbitrary readable artwork. The pivot
 // is an actual opaque pixel on the lower contour, not the transparent box.
@@ -262,7 +310,7 @@ function convertShadowAlpha(context,width,height){
  }catch{return false;} // A cross-origin Safari fallback may be tainted.
 }
 function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.createElement('canvas'),cacheBytes=16*1024*1024,reuseParallel=false,normalBlend=false,maskLimit=256,maxSprites=96,maxAnimatedSprites=32}={}){
- const context=canvas.getContext('2d',{alpha:true}),stamp=makeCanvas(),scratch=stamp.getContext('2d'),coverage=makeCanvas(),coverageContext=coverage.getContext('2d'),cast=makeCanvas(),castContext=cast.getContext('2d'),sprites=new Map(),animatedSprites=new Map(),staticBase=makeCanvas(),staticContext=staticBase.getContext('2d'),staticBlockers=makeCanvas(),blockerContext=staticBlockers.getContext('2d');
+ const context=canvas.getContext('2d',{alpha:true}),stamp=makeCanvas(),scratch=stamp.getContext('2d'),coverage=makeCanvas(),coverageContext=coverage.getContext('2d'),cast=makeCanvas(),castContext=cast.getContext('2d'),sprites=new Map(),animatedSprites=new Map(),formationPartitions=new Map(),staticBase=makeCanvas(),staticContext=staticBase.getContext('2d'),staticBlockers=makeCanvas(),blockerContext=staticBlockers.getContext('2d');
  const castCache=new Map(),CAST_CACHE_BYTES=cacheBytes,templates=new Map(),TEMPLATE_BYTES=4*1024*1024;let castCacheBytes=0,castCacheScope='',templateBytes=0,templateBuilds=0,templateHits=0;
  let renderedKey='',staticKey='',staticDrawn=false,spriteRevision=0,lastStats={staticRebuilt:false,staticCasters:0,movingCasters:0};
  // Releasing backing stores explicitly avoids Safari retaining many discarded
@@ -300,17 +348,29 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000';ctx.fillRect(0,0,mask.width,mask.height);
   return mask;
  }
- function partsFor(mask,contacts){
+ function partsFor(mask,contacts,formation=false){
   const w=mask.width,h=mask.height;
   if(!contacts?.length)contacts=[{hx:.5,hy:0,fx:.5,fy:1}];
   if(contacts.length===1){const c=contacts[0];return [{...c,referenceHeight:Math.max(.04,c.fy-c.hy),left:0,top:0,right:1,bottom:1,mask}];}
   // Partition the original alpha into the nearest body axis. This works even
   // for overlapping figures and for a tainted (cross-origin) source canvas.
   const groups=contacts.map(c=>({...c,left:w,top:h,right:0,bottom:0})),partitionScale=Math.min(1,256/Math.max(w,h)),pw=Math.max(1,Math.round(w*partitionScale)),ph=Math.max(1,Math.round(h*partitionScale)),labels=new Uint8Array(pw*ph);
+  const partitionKey=formation?JSON.stringify([pw,ph,w/h]):null,previous=partitionKey&&formationPartitions.get(partitionKey);
+  if(previous)labels.set(previous);
+  else{
   for(let y=0;y<ph;y++)for(let x=0;x<pw;x++){
    let best=Infinity,index=0;
-   for(let i=0;i<groups.length;i++){const v=pointSegmentDistance((x+.5)/pw,(y+.5)/ph,groups[i]);if(v<best){best=v;index=i;}}
+   for(let i=0;i<groups.length;i++){const v=pointSegmentDistance((x+.5)/pw,(y+.5)/ph,groups[i],formation?w/h:1);if(v<best){best=v;index=i;}}
    labels[y*pw+x]=index;
+  }
+  if(partitionKey){formationPartitions.set(partitionKey,labels.slice());if(formationPartitions.size>4)formationPartitions.delete(formationPartitions.keys().next().value);}
+  }
+  if(formation){
+   let reduced=mask;try{
+    if(pw!==w||ph!==h){reduced=makeCanvas();reduced.width=pw;reduced.height=ph;reduced.getContext('2d').drawImage(mask,0,0,pw,ph);}
+    const refined=refineFormationLabels(reduced.getContext('2d').getImageData(0,0,pw,ph).data,pw,ph,labels,contacts);
+    for(let i=0;i<groups.length;i++)Object.assign(groups[i],refined[i]);
+   }catch{}finally{if(reduced!==mask)reduced.width=reduced.height=1;}
   }
   const labelAt=(x,y)=>labels[Math.min(ph-1,Math.floor(y*ph/h))*pw+Math.min(pw-1,Math.floor(x*pw/w))];
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const g=groups[labelAt(x,y)];g.left=Math.min(g.left,x);g.top=Math.min(g.top,y);g.right=Math.max(g.right,x+1);g.bottom=Math.max(g.bottom,y+1);
@@ -318,7 +378,7 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   // Individual figures retain physical scale relative to the full formation.
   const referenceHeight=1;
   return groups.map((g,i)=>{
-   g.bottom=Math.min(g.bottom,Math.ceil(g.fy*h));
+   g.bottom=Math.min(g.bottom,formation?Math.floor(g.fy*h)+1:Math.ceil(g.fy*h));
    const width=g.right-g.left,height=g.bottom-g.top;if(width<=0||height<=0)return null;
    const part=makeCanvas();part.width=width;part.height=height;const ctx=part.getContext('2d');if(!ctx)throw Error('Memória de sombra indisponível');const pixels=ctx.createImageData(width,height);
    for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(labelAt(x+g.left,y+g.top)===i)pixels.data[(y*width+x)*4+3]=255;
@@ -344,12 +404,13 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   if(image.frameId!==undefined){
    const frameKey=JSON.stringify([key,image.frameId]);if(animatedSprites.has(frameKey)){const value=animatedSprites.get(frameKey);animatedSprites.delete(frameKey);animatedSprites.set(frameKey,value);return value;}
    const base=silhouette(image.baseImage),mask=buildMask(image);if(!mask||!base)return base;
-   const value={mask,parts:partsFor(mask,base.parts.map(({hx,hy,fx,fy})=>({hx,hy,fx,fy})))};
+   const known=formationContacts(src),contacts=known||base.parts.map(({hx,hy,fx,fy})=>({hx,hy,fx,fy}));
+   const value={mask,parts:partsFor(mask,contacts,known===TROPA_LEVE_CONTACTS)};
    animatedSprites.set(frameKey,value);evictSprite(animatedSprites,maxAnimatedSprites);return value;
   }
   if(sprites.has(key)){const value=sprites.get(key);sprites.delete(key);sprites.set(key,value);return value;}
   const mask=buildMask(image);if(!mask)return null;
-  const known=formationContacts(src),contacts=known||contactsFor(mask),value={mask,parts:partsFor(mask,contacts)};
+  const known=formationContacts(src),contacts=known||contactsFor(mask),value={mask,parts:partsFor(mask,contacts,known===TROPA_LEVE_CONTACTS)};
   sprites.set(key,value);evictSprite(sprites,maxSprites);
   // A displayed CDN image may not have been CORS-loaded. Do not change the
   // visible token: request one anonymous copy solely to infer alpha contacts.
@@ -1102,5 +1163,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
  return {schedule,cameraChanged,setCameraGesture,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,shadowDetailViewport,detailShadowTokens,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,staticShadows,getShadowIntensity,effectRenderKeys,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,refineFormationLabels,shadowViewport,shadowWorldViewport,shadowDetailViewport,detailShadowTokens,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,staticShadows,getShadowIntensity,effectRenderKeys,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

@@ -1,7 +1,7 @@
 /* Background renderer: no DOM, no project writes. A failed capability or image
    request returns an error so the page can use its existing compatible engine. */
 'use strict';
-importScripts('lighting.js?v=shadowdetail10','animated-shadow.js?v=shadowdetail10');
+importScripts('lighting.js?v=formationcontact11','animated-shadow.js?v=formationcontact11');
 const L=self.CombatLighting;
 let renderer,shadowCanvas,detailRenderer,detailCanvas,detailLimit=0,detailAnimations,textureKey='',busy=false,dropDetailPending=false;
 const images=new Map(),detailImages=new Map(),MAX_IMAGES=36;

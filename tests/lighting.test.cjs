@@ -477,3 +477,36 @@ test('explicit independent shadow intensity persists in exports, imports and rea
  assert.equal(saved.scenes[0].lights[0].intensity,20);assert.equal(saved.scenes[0].lights[0].shadowIntensity,95);
  assert.deepEqual(Store.joinProject(Store.partitionProject(saved)),saved);
 });
+
+test('Tropa_Leve uses the 36 distinct visible soldiers rather than merged alpha blobs, with height-independent anchors',()=>{
+ const contacts=Lighting.formationContacts('https://raw.githubusercontent.com/AlexMalls/CombatMaps/main/Midia/Storage/Tokens/Tropa_Leve.webp?raw=1');
+ assert.equal(contacts.length,36);
+ assert.equal(new Set(contacts.map(c=>c.fx+':'+c.fy)).size,36);
+ assert.ok(contacts.every(c=>c.hx>0&&c.hx<1&&c.fx>0&&c.fx<1&&c.hy>0&&c.fy<1&&c.fy>c.hy));
+ assert.equal(Lighting.formationContacts('https://example.test/another.webp'),null);
+ const fit={left:100,top:60,width:320,height:240};
+ for(const direction of [0,45,135,270]){
+  const at=height=>Lighting.prepare([cylindrical({x:240,y:200,width:25,height:25,direction,shadowHeight:height})],48)[0];
+  for(const c of contacts){
+   const part={...c,left:Math.max(0,c.hx-.08),right:Math.min(1,c.hx+.08),top:Math.max(0,c.hy-.05),bottom:c.fy,referenceHeight:1};
+   const low=at(0),high=at(100),long=Lighting.projectShadowPart(Lighting.shadowProjection(low,fit),low,fit,part),short=Lighting.projectShadowPart(Lighting.shadowProjection(high,fit),high,fit,part);
+   assert.equal(long.ax,short.ax);assert.equal(long.ay,short.ay);assert.ok(long.length>short.length);
+  }
+ }
+});
+
+test('formation partition keeps an isolated soldier and equipment together, splits touching figures and snaps moving feet only locally',()=>{
+ const w=80,h=64,rgba=new Uint8ClampedArray(w*h*4),paint=(x0,y0,x1,y1)=>{for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)rgba[(y*w+x)*4+3]=255;};
+ const c=[{hx:15/w,hy:12/h,fx:15.5/w,fy:40.5/h},{hx:52/w,hy:10/h,fx:52.5/w,fy:35.5/h}];
+ paint(11,11,20,40);paint(19,18,42,21); // extended equipment attached to the first soldier
+ paint(48,9,57,37);
+ const labels=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++)labels[y*w+x]=x<34?0:1;
+ const refined=Lighting.refineFormationLabels(rgba,w,h,labels,c);
+ assert.equal(labels[19*w+40],0,'equipment keeps its original body instead of its nearest neighboring axis');
+ assert.equal(labels[22*w+52],1);assert.ok(refined[0].fy<c[0].fy);assert.equal(refined[1].fy,c[1].fy);
+ // Create a bridge so the two figures appear as a single alpha component.
+ paint(41,18,49,21);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)labels[y*w+x]=x<34?0:1;
+ Lighting.refineFormationLabels(rgba,w,h,labels,c);
+ assert.equal(labels[15*w+15],0);assert.equal(labels[15*w+52],1);
+});
