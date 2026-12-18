@@ -3,7 +3,7 @@
 // WebP ANMF decoding also works on Safari without the ImageDecoder API.
 (function(root){
 'use strict';
-const MAX_SIDE=144,MAX_SAMPLES=80,MAX_ASSETS=8;
+const MAX_SIDE=224,MAX_SAMPLES=80,MAX_ASSETS=8;
 const sourceOf=image=>image?.currentSrc||image?.src||'';
 const candidate=src=>/\.(webp|gif|avif|apng)(?:[?#]|$)/i.test(src)||/^data:image\/(webp|gif|avif|apng)[;,]/i.test(src)||/^blob:/i.test(src);
 const str=(b,o,n)=>String.fromCharCode(...b.subarray(o,o+n));
@@ -57,24 +57,32 @@ async function bitmapFor(blob,w,h){
 }
 const yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0));
 async function decodeWebP(parsed,{makeCanvas,decodeBitmap=bitmapFor,yieldFrame=yieldTask,isCancelled=()=>false,maxSide=MAX_SIDE,packed=false}){
- const {width,height,frames,loops}=parsed,size=dimensions(width,height,maxSide),canvas=makeCanvas(size.width,size.height),ctx=canvas.getContext('2d',{willReadFrequently:packed});
- const sx=size.width/width,sy=size.height/height,total=frames.reduce((n,f)=>n+f.ms,0),interval=Math.max(85,total/MAX_SAMPLES),samples=[];let elapsed=0,next=0,previous;
+ const {width,height,frames,loops}=parsed,size=dimensions(width,height,maxSide);
+ // Compose WebP patches on the native pixel grid (bounded to 1024 px for
+ // large assets), then downsample the completed frame once. Fractional
+ // clearRect/drawImage on the tiny overview mask erases thin equipment at
+ // different edges as the encoder changes its ANMF rectangles.
+ const work=dimensions(width,height,Math.max(1024,maxSide)),canvas=makeCanvas(work.width,work.height),ctx=canvas.getContext('2d');
+ const sample=makeCanvas(size.width,size.height),sampleCtx=sample.getContext('2d',{willReadFrequently:packed}),sx=work.width/width,sy=work.height/height;
+ const rect=f=>{const x=Math.round(f.x*sx),y=Math.round(f.y*sy);return [x,y,Math.max(1,Math.round((f.x+f.w)*sx)-x),Math.max(1,Math.round((f.y+f.h)*sy)-y)];};
+ const total=frames.reduce((n,f)=>n+f.ms,0),interval=Math.max(85,total/MAX_SAMPLES),samples=[];let elapsed=0,next=0,previous;
  try{
   for(let i=0;i<frames.length;i++){
    if(isCancelled())throw Error('Cancelado');
-   const f=frames[i];
-   if(previous?.dispose)ctx.clearRect(previous.x*sx,previous.y*sy,previous.w*sx,previous.h*sy);
-   if(f.replace)ctx.clearRect(f.x*sx,f.y*sy,f.w*sx,f.h*sy);
-   const bitmap=await decodeBitmap(standalone(f),Math.max(1,Math.round(f.w*sx)),Math.max(1,Math.round(f.h*sy)));
-   try{ctx.drawImage(bitmap,f.x*sx,f.y*sy,f.w*sx,f.h*sy);}finally{bitmap.close?.();}
+   const f=frames[i],r=rect(f);
+   if(previous?.dispose)ctx.clearRect(...rect(previous));
+   if(f.replace)ctx.clearRect(...r);
+   const bitmap=await decodeBitmap(standalone(f),r[2],r[3]);
+   try{ctx.drawImage(bitmap,...r);}finally{bitmap.close?.();}
    if(i===0||next<elapsed+f.ms||i===frames.length-1){
     if(samples.length>=MAX_SAMPLES+1){releaseSample(samples.pop());}
-    samples.push({time:elapsed,id:i,...samplePixels(canvas,makeCanvas,packed)});while(next<elapsed+f.ms)next+=interval;
+    sampleCtx.clearRect(0,0,size.width,size.height);sampleCtx.drawImage(canvas,0,0,size.width,size.height);
+    samples.push({time:elapsed,id:i,...samplePixels(sample,makeCanvas,packed)});while(next<elapsed+f.ms)next+=interval;
    }
    elapsed+=f.ms;previous=f;if(i%4===3)await yieldFrame();
   }
   return {samples,total,loops};
- }catch(e){for(const s of samples)releaseSample(s);throw e;}finally{canvas.width=canvas.height=1;}
+ }catch(e){for(const s of samples)releaseSample(s);throw e;}finally{canvas.width=canvas.height=sample.width=sample.height=1;}
 }
 async function decodeOther(blob,{makeCanvas,isCancelled=()=>false,maxSide=MAX_SIDE,packed=false}){
  if(typeof root.ImageDecoder!=='function'||!blob.type||!await root.ImageDecoder.isTypeSupported(blob.type))return null;
@@ -104,7 +112,7 @@ function selectFrame(animation,elapsed){
  let lo=0,hi=samples.length-1;while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(samples[mid].time<=t)lo=mid;else hi=mid-1;}
  return samples[lo];
 }
-function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):document.createElement('canvas');c.width=w;c.height=h;return c;},fetchBlob=async src=>{const r=await fetch(src,{mode:'cors',credentials:'same-origin'});if(!r.ok)throw Error('Mídia indisponível');return r.blob();},onStatus=()=>{},concurrency=2,maxSide=MAX_SIDE,maxAssets=MAX_ASSETS,packed=false}={}){
+function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):document.createElement('canvas');c.width=w;c.height=h;return c;},fetchBlob=async src=>{const r=await fetch(src,{mode:'cors',credentials:'same-origin'});if(!r.ok)throw Error('Mídia indisponível');return r.blob();},onStatus=()=>{},concurrency=2,maxSide=MAX_SIDE,maxAssets=MAX_ASSETS,packed=true}={}){
  const entries=new Map();let serial=0,active=new Set(),running=0;
  function dispose(e){e.cancelled=true;for(const s of e.animation?.samples||[])releaseSample(s);if(e.display)e.display.width=e.display.height=1;}
  function retain(sources){
@@ -151,7 +159,7 @@ function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?
    bitmap=e.display;
   }
   if(!bitmap)return null;
-  return {src:sourceOf(image),naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight,complete:true,bitmap,frameId:(packed?'high:':'low:')+e.id+':'+f.id,baseImage:image};
+  return {src:sourceOf(image),naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight,complete:true,bitmap,frameId:'mask'+maxSide+':'+e.id+':'+f.id,baseImage:image};
  }
  return {frame,retain,status:src=>entries.get(src)?.status,clear(){for(const e of entries.values())dispose(e);entries.clear();}};
 }

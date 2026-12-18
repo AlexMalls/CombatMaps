@@ -1,7 +1,7 @@
 /* Background renderer: no DOM, no project writes. A failed capability or image
    request returns an error so the page can use its existing compatible engine. */
 'use strict';
-importScripts('lighting.js?v=formationcontact11','animated-shadow.js?v=formationcontact11');
+importScripts('lighting.js?v=stablecast12','animated-shadow.js?v=stablecast12');
 const L=self.CombatLighting;
 let renderer,shadowCanvas,detailRenderer,detailCanvas,detailLimit=0,detailAnimations,textureKey='',busy=false,dropDetailPending=false;
 const images=new Map(),detailImages=new Map(),MAX_IMAGES=36;
@@ -64,7 +64,7 @@ self.onmessage=async({data:job})=>{
     const visible=L.detailShadowTokens(job.lights,tokens,v),high=[];
     detailAnimations.retain(visible.filter(t=>t.animationStart!==undefined).map(t=>t.image.src));
     for(const t of visible){
-     const image=Math.max(t.image.naturalWidth,t.image.naturalHeight)>256?await imageFor(t.image,limit):t.image;
+     const image=Math.max(t.image.naturalWidth,t.image.naturalHeight)>256?{...await imageFor(t.image,limit),shadowReference:t.image}:t.image;
      const frameImage=t.animationStart!==undefined?detailAnimations.frame(image,Math.max(0,now-t.animationStart)):null;
      high.push({...t,image,frameImage:frameImage||(t.frameImage?{...t.frameImage,baseImage:image}:null)});
     }

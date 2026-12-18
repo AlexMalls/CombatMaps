@@ -65,3 +65,13 @@ test('packed detail cache reconstructs the selected real alpha frame without ret
   const b=engine.frame(image,200);assert.notEqual(a.frameId,b.frameId);assert.strictEqual(a.bitmap,b.bitmap);assert.equal(alpha(10),0);assert.equal(alpha(36),255);engine.clear();
  }finally{global.createImageBitmap=old;}
 });
+
+test('partial WebP updates compose before reducing the mask, retaining thin contours at odd overview resolutions',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,parsed=A.parseWebP(bytes),opts={makeCanvas:createCanvas,decodeBitmap:async blob=>loadImage(Buffer.from(await blob.arrayBuffer())),yieldFrame:async()=>{}};
+ const native=await A.decodeWebP(parsed,{...opts,maxSide:48}),reduced=await A.decodeWebP(parsed,{...opts,maxSide:23,packed:true});
+ for(let f=0;f<native.samples.length;f++){
+  const expected=createCanvas(23,23),ctx=expected.getContext('2d');ctx.drawImage(native.samples[f].canvas,0,0,23,23);
+  const rgba=ctx.getImageData(0,0,23,23).data;
+  assert.deepEqual(reduced.samples[f].alpha,Uint8Array.from({length:23*23},(_,i)=>rgba[i*4+3]));
+ }
+});

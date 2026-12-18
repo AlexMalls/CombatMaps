@@ -510,3 +510,16 @@ test('formation partition keeps an isolated soldier and equipment together, spli
  Lighting.refineFormationLabels(rgba,w,h,labels,c);
  assert.equal(labels[15*w+15],0);assert.equal(labels[15*w+52],1);
 });
+
+test('animated formation ownership and ground contacts stay fixed when a weapon briefly touches another soldier',()=>{
+ const w=80,h=64,poster=new Uint8ClampedArray(w*h*4),paint=(a,x0,y0,x1,y1)=>{for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)a[(y*w+x)*4+3]=255;};
+ const contacts=[{hx:15/w,hy:12/h,fx:15.5/w,fy:40.5/h},{hx:52/w,hy:10/h,fx:52.5/w,fy:35.5/h}];
+ paint(poster,11,11,20,40);paint(poster,19,18,42,21);paint(poster,48,9,57,37);
+ const layout=Lighting.createFormationLayout(poster,w,h,contacts),weapon=19*w+40;
+ assert.equal(layout.labels[weapon],0);assert.equal(layout.labels[21*w+40],0,'neighboring transparent area accommodates subtle movement');
+ const next=poster.slice();paint(next,41,18,49,21);
+ const perFrame=Lighting.createFormationLayout(next,w,h,contacts);
+ assert.equal(perFrame.labels[weapon],1,'reclassifying the joined silhouette would incorrectly move its weapon');
+ // Animation uses the immutable poster layout while only the alpha changes.
+ assert.equal(layout.labels[weapon],0);assert.deepEqual(layout.contacts,Lighting.createFormationLayout(poster,w,h,contacts).contacts);
+});
