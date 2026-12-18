@@ -2,8 +2,27 @@
 'use strict';
 // One running frame + one replaceable pending frame. A slow worker never
 // builds a backlog; input and the token compositor remain independently live.
-function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=shadowintensity8'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
+function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},onAnimationChange=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=naturallight9'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
  let worker=null,ready=false,failed=false,inflight=null,pending=null,latest=null,signature='',epoch=0,nextId=0,timeout=0,context=null,local=null,textureUrl=null,textureKey='',fallbackTexturePending='',fallbackTimer=0;
+ const animation=root.CombatAnimatedShadows,animationStatus=new Map(),starts=new Map();let animationTimer=0,localAnimation=null;
+ const now=()=>Date.now();
+ const source=image=>image?.currentSrc||image?.src||'';
+ const mayAnimate=image=>!!animation?.candidate(source(image))&&!['static','deferred'].includes(animationStatus.get(source(image)));
+ const wantsAnimation=lights=>lights.some(l=>l.shadowStatic===false);
+ function relevant(token,lights){
+  if(!mayAnimate(token.image)||!token.image?.complete||!token.image.naturalWidth||!token.image.naturalHeight)return false;
+  const dynamic=lights.filter(l=>l.shadowStatic===false);
+  const L=root.CombatLighting;if(!L?.shadowProjection)return !!dynamic.length;
+  const fit=L.containedImageRect(token.rect,token.image);return dynamic.some(l=>L.shadowProjection(l,fit));
+ }
+ function noteImage(image){const src=source(image);if(image?.complete&&image.naturalWidth&&image.naturalHeight&&animation?.candidate(src)&&!starts.has(src)){starts.set(src,now());if(starts.size>512)starts.delete(starts.keys().next().value);}}
+ function markAnimation(src,status){animationStatus.set(src,status);onAnimationChange();armAnimation();}
+ function armAnimation(){
+  if(animationTimer){clearTimer(animationTimer);animationTimer=0;}
+  if(!latest||!wantsAnimation(latest.lights)||!latest.tokens.some(t=>animationStatus.get(source(t.image))==='animated'&&relevant(t,latest.lights)))return;
+  const coarse=root.matchMedia?.('(pointer: coarse)')?.matches;
+  animationTimer=setTimer(()=>{animationTimer=0;if(!latest)return;if(!root.document?.hidden)dispatch(latest);armAnimation();},coarse?150:90);
+ }
  function revokeTexture(){if(textureUrl)urlApi.revokeObjectURL(textureUrl);textureUrl=null;textureKey='';}
  function acceptTexture(data){
   if(data.epoch!==epoch||!data.blob||data.key===textureKey||!latest?.options.texture)return;
@@ -17,7 +36,14 @@ function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=
   if(!args)return;
   local??=fallback();
   const {lights,tokens,view,lightingKey,options}=args;
-  local.render(lights,tokens,view,lightingKey,options);
+  let framed=tokens;
+  if(localAnimation)localAnimation.retain(wantsAnimation(lights)?tokens.filter(t=>relevant(t,lights)).map(t=>source(t.image)):[]);
+  if(animation&&wantsAnimation(lights)){
+   localAnimation??=animation.create({onStatus:markAnimation,concurrency:1});
+   localAnimation.retain(tokens.filter(t=>relevant(t,lights)).map(t=>source(t.image)));
+   framed=tokens.map(t=>{const src=source(t.image);return relevant(t,lights)?{...t,frameImage:localAnimation.frame(t.image,now()-(starts.get(src)??now()))}:t;});
+  }
+  local.render(lights,framed,view,lightingKey,options);
   const spec=options.texture;
   if(spec&&spec.key!==textureKey&&spec.key!==fallbackTexturePending&&typeof root.CombatLighting?.renderLightTexture==='function'){
    const requestedEpoch=epoch;fallbackTexturePending=spec.key;
@@ -36,7 +62,7 @@ function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=
  function stopTimer(){if(timeout)clearTimer(timeout);timeout=0;}
  function fail(){
   if(failed)return;failed=true;ready=false;stopTimer();worker?.terminate();worker=null;inflight=pending=null;onStatus('compatibility');
-  if(latest)fallbackDraw(latest);else canvas.hidden=true;
+  if(latest){fallbackDraw(latest);armAnimation();}else canvas.hidden=true;
  }
  function pump(){
   if(!ready||failed||inflight||!pending)return;
@@ -46,13 +72,14 @@ function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=
  function receive(data){
   if(data.type==='ready'){stopTimer();ready=true;onStatus('worker');pump();return;}
   if(data.type==='error'){fail();return;}
+  if(data.type==='animation-status'){markAnimation(data.src,data.status);return;}
   if(data.type==='texture'){try{acceptTexture(data);}catch{}return;}
   if(data.type!=='frame')return;
   const bitmap=data.bitmap;
   if(!inflight||data.id!==inflight.id){bitmap?.close?.();return;}
   stopTimer();inflight=null;
   try{
-   if(data.epoch===epoch){
+   if(data.epoch===epoch&&!data.unchanged){
     if(data.hidden||!bitmap||!data.view){canvas.hidden=true;}
     else{
      const v=data.view;
@@ -69,22 +96,29 @@ function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=
  try{
   worker=workerFactory();worker.onmessage=e=>receive(e.data);worker.onerror=fail;worker.onmessageerror=fail;timeout=setTimer(fail,5000);
  }catch{fail();}
- function render(lights,tokens,view,lightingKey,options={}){
-  latest={lights,tokens,view,lightingKey,options};
-  if(failed){fallbackDraw(latest);return;}
-  const serial=tokens.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({rect,image,moving})=>({rect,moving:!!moving,image:{src:image.currentSrc||image.src,naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight}}));
+ function dispatch(args){
+  const {lights,tokens,view,lightingKey,options}=args,animated=wantsAnimation(lights);
+  if(failed){fallbackDraw(args);return;}
+  const serial=tokens.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({rect,image,moving})=>({rect,moving:!!moving,image:{src:source(image),naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight},...(animated&&relevant({rect,image},lights)?{animationStart:starts.get(source(image))??now()}:{} )}));
   if(serial.some(t=>!t.image.src)){fail();return;}
-  const key=JSON.stringify([lightingKey,view,serial,options.cacheCasts,options.texture?.key]);
+  const tick=animated&&serial.some(t=>t.animationStart!==undefined&&animationStatus.get(t.image.src)==='animated')?Math.floor(now()/85):0;
+  const key=JSON.stringify([lightingKey,view,serial,options.cacheCasts,options.texture?.key,tick]);
   if(key===signature)return;signature=key;
   pending={type:'render',id:++nextId,epoch,lights,tokens:serial,view,lightingKey,cacheCasts:options.cacheCasts!==false,texture:options.texture};
   pump();
  }
+ function render(lights,tokens,view,lightingKey,options={}){
+  for(const t of tokens)noteImage(t.image);
+  if(!latest||!wantsAnimation(latest.lights)||JSON.stringify(latest.tokens.map(t=>source(t.image)))!==JSON.stringify(tokens.map(t=>source(t.image))))for(const [src,status] of animationStatus)if(status==='deferred')animationStatus.delete(src);
+  latest={lights,tokens,view,lightingKey,options};dispatch(latest);armAnimation();
+ }
  function clear(){
   if(!latest&&!pending&&canvas.hidden)return;
-  epoch++;latest=null;pending=null;signature='';fallbackTexturePending='';if(fallbackTimer)clearTimer(fallbackTimer);fallbackTimer=0;
-  canvas.hidden=true;local?.clear();revokeTexture();onTexture(null);
+  if(latest&&wantsAnimation(latest.lights))try{worker?.postMessage({type:'animation-clear'});}catch{}
+  epoch++;latest=null;pending=null;signature='';starts.clear();if(animationTimer)clearTimer(animationTimer);animationTimer=0;fallbackTexturePending='';if(fallbackTimer)clearTimer(fallbackTimer);fallbackTimer=0;
+  canvas.hidden=true;local?.clear();localAnimation?.retain([]);revokeTexture();onTexture(null);
  }
- return {render,clear,mode:()=>failed?'compatibility':ready?'worker':'starting'};
+ return {render,clear,mayAnimate,noteImage,mode:()=>failed?'compatibility':ready?'worker':'starting'};
 }
 const api={create};if(typeof module==='object')module.exports=api;else root.CombatLightingWorker=api;
 })(globalThis);

@@ -21,6 +21,8 @@ test('cylindrical palette, card, arrow drag, corner resize and scenario overlay 
   assert.equal(scene.lights.length,1);const l=scene.lights[0];assert.equal(l.type,'cylindrical');assert.equal(l.width,8);assert.equal(l.height,6);
   assert.equal(by('#light-rectangle-controls').hidden,false);assert.equal(by('#light-radius-controls').hidden,true);assert.equal(by('#light-aperture-controls').hidden,true);assert.equal(by('#light-distance-controls').hidden,true);
   assert.equal(by('#light-shadow-definition').disabled,false);
+  assert.equal(by('#light-shadow-static').checked,true);assert.equal(l.shadowStatic,true);
+  by('#light-shadow-static').checked=false;by('#light-shadow-static').fire('change');flush();assert.equal(l.shadowStatic,false);
   assert.equal(by('#light-shadow-intensity').value,'70');assert.equal(l.shadowIntensity,70);
   by('#light-intensity').value='20';by('#light-intensity').fire('input');flush();
   assert.equal(l.intensity,20);assert.equal(l.shadowIntensity,70);
@@ -28,7 +30,7 @@ test('cylindrical palette, card, arrow drag, corner resize and scenario overlay 
   assert.equal(l.intensity,20);assert.equal(l.shadowIntensity,95);
   by('#light-shadow-intensity-number').value='120';by('#light-shadow-intensity-number').fire('change');flush();assert.equal(l.shadowIntensity,100);
   by('#light-shadow-enabled').checked=false;by('#light-shadow-enabled').fire('change');flush();
-  assert.equal(by('#light-shadow-intensity').disabled,true);assert.equal(l.shadowIntensity,100);
+  assert.equal(by('#light-shadow-static').disabled,true);assert.equal(by('#light-shadow-intensity').disabled,true);assert.equal(l.shadowIntensity,100);
   by('#light-shadow-enabled').checked=true;by('#light-shadow-enabled').fire('change');flush();assert.equal(by('#light-shadow-intensity').disabled,false);
   // An old scene has no explicit field: lowering the light keeps the old cast.
   l.intensity=62;delete l.shadowIntensity;controller.refresh();flush();

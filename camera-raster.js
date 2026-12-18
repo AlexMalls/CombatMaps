@@ -29,7 +29,7 @@ function renderTokenRaster(canvas,spec,{makeCanvas=()=>document.createElement('c
    reset(s);s.drawImage(image,ix,iy,iw,ih);
    if(texture){
     reset(m);m.drawImage(texture,-rect.left,-rect.top,world.width,world.height);silhouette(m);
-    s.globalCompositeOperation='screen';s.setTransform(1,0,0,1,0,0);s.drawImage(mask,0,0);
+    s.globalCompositeOperation='soft-light';s.setTransform(1,0,0,1,0,0);s.drawImage(mask,0,0);
    }
    if(damage>0){
     reset(m);m.fillStyle=damageColor;m.fillRect(0,rect.height*(1-damage),rect.width,rect.height*damage);silhouette(m);

@@ -124,14 +124,14 @@ test('radial range can reach only a corner and retains continuous falloff, witho
  const patch=Lighting.tokenLightPatch(radial,{left:100,top:100,width:48,height:48});
  assert.ok(patch);assert.equal(patch.clip,null);
  assert.match(patch.gradient,/circle 144px at -100px -100px/);
- assert.match(patch.gradient,/rgba\(255,207,137,0\) 100%/);
+ assert.match(patch.gradient,/rgba\(255,231,196,0\) 100%/);
  assert.equal(Lighting.tokenLightPatch(radial,{left:110,top:110,width:48,height:48}),null);
 });
 test('fully covered focal footprints avoid extra clip nodes, and mixed patches retain independent colors',()=>{
  const beams=Lighting.prepare([focal({x:0,y:0,aperture:180,color:'#ff0000',radius:10}),light({x:0,y:0,color:'#0000ff',radius:10})],48);
  const rect={left:100,top:-24,width:48,height:48},patches=Lighting.tokenLightLayers(beams,rect);
  assert.equal(patches.length,2);assert.ok(patches.every(p=>p.clip===null));
- assert.match(patches[0].gradient,/rgba\(255,0,0,/);assert.match(patches[1].gradient,/rgba\(0,0,255,/);
+ assert.match(patches[0].gradient,/rgba\(255,128,128,/);assert.match(patches[1].gradient,/rgba\(128,128,255,/);
  assert.deepEqual(Lighting.tokenLightLayers([],rect),[]);
  assert.equal(Lighting.tokenLightPatch(beams[0],{left:-100,top:-24,width:48,height:48}),null);
 });
@@ -257,10 +257,10 @@ test('uniform distance light preserves intensity across the first 92 percent of 
   assert.equal(Lighting.distanceFalloff(l,l.reach+1),0);
   assert.deepEqual(Lighting.sample([l],48,0),Lighting.sample([l],432,0));
   assert.equal(Lighting.sample([l],480,0),null);
-  assert.match(Lighting.distanceGradient(l,'center',.6,true),/rgba\(255,207,137,0\.6\) 0%, rgba\(255,207,137,0\.6\) 92%/);
+  assert.match(Lighting.distanceGradient(l,'center',.6,true),/rgba\(255,231,196,0\.6\) 0%, rgba\(255,231,196,0\.6\) 92%/);
   const p=Lighting.tokenLightPatch(l,{left:100,top:-10,width:20,height:20});
-  assert.match(p.gradient,/rgba\(255,207,137,0\.72\) 0%, rgba\(255,207,137,0\.72\) 92%/);
-  assert.match(p.gradient,/rgba\(255,207,137,0\) 100%/);
+  assert.match(p.gradient,/rgba\(255,231,196,0\.72\) 0%, rgba\(255,231,196,0\.72\) 92%/);
+  assert.match(p.gradient,/rgba\(255,231,196,0\) 100%/);
  }
 });
 test('distance switch leaves cone aperture, side penumbra, and legacy gradient unchanged',()=>{

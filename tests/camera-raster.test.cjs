@@ -27,7 +27,7 @@ test('camera raster preserves sprite alpha, world-space illumination, and damage
  assert.equal(Raster.renderTokenRaster(output,{world:{width:160,height:100},tokens,texture},{makeCanvas}),true);
  const px=(x,y)=>[...output.getContext('2d').getImageData(x,y,1,1).data];
  assert.equal(px(21,21)[3],0);assert.equal(px(101,21)[3],0);
- assert.ok(px(35,30)[0]>180);assert.ok(px(35,30)[1]>180);
+ assert.ok(px(35,30)[0]>32&&px(35,30)[0]<100);assert.ok(px(35,30)[1]>48&&px(35,30)[1]<120);assert.ok(px(35,30)[2]>px(35,30)[1]&&px(35,30)[1]>px(35,30)[0]);
  assert.ok(px(35,40)[0]>px(35,40)[1]);assert.deepEqual(px(115,35),[32,48,64,255]);
  assert.equal(px(36,49)[3],0);
 });
@@ -45,4 +45,17 @@ test('an obsolete async texture cannot appear over a new scene during pinch',asy
  cache.suspend();cache.request({key:'new'});cache.setActive(true);complete({});await old;
  assert.deepEqual(draws,[]);assert.equal(canvas.hidden,true);
  cache.setActive(false);await pending.shift()();assert.deepEqual(draws,['new']);cache.setActive(true);assert.equal(canvas.hidden,false);
+});
+
+test('natural white light brightens midtones without washing black, color or highlight detail into white',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,makeCanvas=()=>createCanvas(32,32);
+ const art=createCanvas(48,12),ctx=art.getContext('2d'),col=['#000000','#403020','#c0a060','#ffffff'];
+ for(let i=0;i<4;i++){ctx.fillStyle=col[i];ctx.fillRect(i*12,0,12,12);}
+ const image=await loadImage(art.toBuffer('image/png')),output=makeCanvas(),texture=createCanvas(48,12),field=texture.getContext('2d');
+ const world={width:48,height:12};field.fillStyle='rgba(255,255,255,.72)';field.fillRect(0,0,48,12);
+ Raster.renderTokenRaster(output,{world,tokens:[{image,rect:{left:0,top:0,width:48,height:12}}],texture},{makeCanvas});
+ const px=x=>[...output.getContext('2d').getImageData(x,5,1,1).data];
+ assert.deepEqual(px(6),[0,0,0,255]);assert.deepEqual(px(42),[255,255,255,255]);
+ assert.ok(px(18)[0]>64&&px(18)[0]<130);assert.ok(px(18)[0]>px(18)[1]&&px(18)[1]>px(18)[2]);
+ assert.ok(px(30)[0]>192&&px(30)[0]<240);assert.ok(px(30)[0]-px(30)[2]>55);
 });

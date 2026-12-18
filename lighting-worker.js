@@ -1,11 +1,12 @@
 /* Background renderer: no DOM, no project writes. A failed capability or image
    request returns an error so the page can use its existing compatible engine. */
 'use strict';
-importScripts('lighting.js?v=shadowintensity8');
+importScripts('lighting.js?v=naturallight9','animated-shadow.js?v=naturallight9');
 const L=self.CombatLighting;
 let renderer,shadowCanvas,textureKey='',busy=false;
 const images=new Map(),MAX_IMAGES=36;
 const makeCanvas=()=>new OffscreenCanvas(32,32);
+const animations=self.CombatAnimatedShadows.create({onStatus:(src,status)=>self.postMessage({type:'animation-status',src,status})});
 function release(item){try{item.bitmap.close();}catch{}}
 async function imageFor(desc){
  const {src,naturalWidth,naturalHeight}=desc,key=JSON.stringify([src,naturalWidth,naturalHeight]);
@@ -28,6 +29,7 @@ try{
  self.postMessage({type:'ready'});
 }catch(error){self.postMessage({type:'error',message:String(error.message||error)});}
 self.onmessage=async({data:job})=>{
+ if(job.type==='animation-clear'){animations.retain([]);return;}
  if(job.type!=='render'||!renderer||busy)return;busy=true;
  try{
   if(job.texture&&job.epoch+':'+job.texture.key!==textureKey){
@@ -38,12 +40,14 @@ self.onmessage=async({data:job})=>{
    }
    field.width=field.height=1;
   }
+  animations.retain(job.tokens.filter(t=>t.animationStart!==undefined).map(t=>t.image.src));
   if(!job.lights.length||!job.view||!job.tokens.length){renderer.clear();self.postMessage({type:'frame',id:job.id,epoch:job.epoch,view:job.view,hidden:true});return;}
   // Load unique assets once (sequentially bounded); reuse low-resolution
   // alpha textures rather than transferring every full PNG every frame.
   const tokens=[];
-  for(const t of job.tokens){const image=await imageFor(t.image);tokens.push({rect:t.rect,moving:t.moving,image});}
-  renderer.render(job.lights,tokens,job.view,job.lightingKey,{cacheCasts:job.cacheCasts,forceFrame:true});
+  for(const t of job.tokens){const image=await imageFor(t.image),frameImage=t.animationStart!==undefined?animations.frame(image,Math.max(0,Date.now()-t.animationStart)):null;tokens.push({rect:t.rect,moving:t.moving,image,frameImage});}
+  const changed=renderer.render(job.lights,tokens,job.view,job.lightingKey,{cacheCasts:job.cacheCasts});
+  if(changed===false){self.postMessage({type:'frame',id:job.id,epoch:job.epoch,unchanged:true});return;}
   const hidden=!!shadowCanvas.hidden;
   const bitmap=hidden?null:shadowCanvas.transferToImageBitmap();
   const message={type:'frame',id:job.id,epoch:job.epoch,view:job.view,hidden,bitmap,normalBlend:!!shadowCanvas.shadowNormalBlend};

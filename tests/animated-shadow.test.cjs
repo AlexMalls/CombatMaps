@@ -1,0 +1,44 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),A=require('../animated-shadow.js'),L=require('../lighting.js');
+let canvasModule;try{canvasModule=require('@napi-rs/canvas');}catch{}
+// Two transparent, lossless WebP animation frames with different arm poses.
+// The second ANMF is a partial update, exercising RIFF frame composition.
+const bytes=Buffer.from('UklGRqoAAABXRUJQVlA4WAoAAAASAAAALwAALwAAQU5JTQYAAAAAAAAAAABBTk1GQAAAAAQAAAMAABMAACIAAKAAAAJWUDhMJwAAAC8TgAgQDzCAAzpA8x/wUAhJknMG5295Bjn/A0T0fxyAsMDc09U/EABBTk1GNgAAAAQAAAUAACAAAAUAAPAAAAJWUDhMHgAAAC8gQAEQDzCAAzpA8x/wIMw22vxlz2DfQ4jof7DyFw==','base64');
+test('animated WebP parser handles frame dimensions, offsets, timing, loop and candidate sources',()=>{
+ const p=A.parseWebP(bytes);assert.deepEqual([p.width,p.height,p.loops,p.frames.length],[48,48,0,2]);assert.deepEqual(p.frames.map(f=>f.ms),[160,240]);assert.ok(p.frames[1].w<48);
+ assert.equal(A.candidate('https://example.com/tropa.WebP?raw=1'),true);assert.equal(A.candidate('asset.png'),false);
+ const a={samples:[{time:0,id:0},{time:160,id:1}],total:400,loops:0};
+ assert.equal(A.selectFrame(a,150).id,0);assert.equal(A.selectFrame(a,160).id,1);assert.equal(A.selectFrame(a,420).id,0);assert.equal(A.selectFrame({...a,loops:1},1000).id,1);
+});
+test('Safari-compatible WebP frame extraction yields real differing transparent masks and preserves foot pixels',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule;
+ const a=await A.decodeWebP(A.parseWebP(bytes),{makeCanvas:createCanvas,decodeBitmap:async blob=>loadImage(Buffer.from(await blob.arrayBuffer())),yieldFrame:async()=>{}});
+ assert.equal(a.samples.length,2);
+ const alpha=(i,x,y)=>a.samples[i].canvas.getContext('2d').getImageData(x,y,1,1).data[3];
+ assert.equal(alpha(0,10,12),255);assert.equal(alpha(1,10,12),0);
+ assert.equal(alpha(0,36,12),0);assert.equal(alpha(1,36,12),255);
+ assert.equal(alpha(0,24,39),255);assert.equal(alpha(1,24,39),255);
+});
+test('animation frames alter projected alpha only when static shadows are disabled; unchanged frames reuse the cache',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,makeCanvas=(w=32,h=32)=>createCanvas(w,h),world={width:500,height:300};
+ const a=await A.decodeWebP(A.parseWebP(bytes),{makeCanvas,decodeBitmap:async blob=>loadImage(Buffer.from(await blob.arrayBuffer())),yieldFrame:async()=>{}});
+ const base={src:'https://example.com/animated.webp',bitmap:a.samples[0].canvas,complete:true,naturalWidth:48,naturalHeight:48};
+ const token={image:base,rect:{left:140,top:100,width:48,height:48}};
+ const frames=a.samples.map(s=>({...base,bitmap:s.canvas,frameId:'fixture:'+s.id,baseImage:base}));
+ const output=makeCanvas(),r=L.createShadowRenderer(output,()=>{},{makeCanvas,reuseParallel:true}),view=L.shadowWorldViewport(world,1,150000,500);
+ const light={id:'a',name:'Luz',type:'cylindrical',color:'#ffffff',intensity:100,x:250,y:150,width:20,height:12,direction:0,enabled:true,softness:0,shadowHeight:0,shadowDefinition:100};
+ const paint=(staticShadow,frame,key)=>r.render(L.prepare([{...light,shadowStatic:staticShadow}],48),[{...token,frameImage:frame}],view,key);
+ const pixels=()=>Buffer.from(output.getContext('2d').getImageData(0,0,output.width,output.height).data);
+ paint(true,frames[0],'static');const staticA=pixels();paint(true,frames[1],'static');const staticB=pixels();
+ // Ignore the token footprint, where the actual animated blocker can change.
+ const outside=(a,b)=>{let diff=0;for(let y=0;y<output.height;y++)for(let x=0;x<output.width;x++){if(x>=140&&x<188&&y>=100&&y<148)continue;if(a[(y*output.width+x)*4]!==b[(y*output.width+x)*4])diff++;}return diff;};
+ assert.equal(outside(staticA,staticB),0);
+ paint(false,frames[0],'animated');const animatedA=pixels();paint(false,frames[1],'animated');const animatedB=pixels();
+ assert.ok(outside(animatedA,animatedB)>20);assert.equal(paint(false,frames[1],'animated'),false);
+});
+test('static shadows default on, validate independently and affect only shadow cache keys',()=>{
+ const light={id:'a',name:'Luz',type:'radial',color:'#ffffff',intensity:70,x:100,y:100,radius:6,enabled:true,illuminateScene:false};
+ assert.equal(L.staticShadows(L.validate(light)),true);assert.equal(L.validate({...light,shadowStatic:false}).shadowStatic,false);
+ assert.throws(()=>L.validate({...light,shadowStatic:'false'}));
+ const key=s=>L.effectRenderKeys('scene',48,L.prepare([{...light,shadowStatic:s}],48));
+ assert.equal(key(true).visualKey,key(false).visualKey);assert.notEqual(key(true).shadowKey,key(false).shadowKey);
+});

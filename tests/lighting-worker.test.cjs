@@ -25,7 +25,7 @@ function harness(){
  const render=(x,key='a')=>{input.rect={...input.rect,left:x};r.render([light()], [input],view,'lights',{texture:{key,world:{width:300,height:200},lights:[light()]}});};
  const send=data=>worker.onmessage({data});
  const frame=(job,bitmap={close(){this.closed=true}})=>send({type:'frame',id:job.id,epoch:job.epoch,view,bitmap,hidden:false});
- return {r,worker,messages,draws,textures,fallbacks,render,send,frame,canvas,revoked};
+ return {r,worker,messages,draws,textures,fallbacks,render,send,frame,canvas,revoked,timers};
 }
 test('worker queue keeps only the most recent pending movement and paints in order',()=>{
  const h=harness();h.render(0);h.render(10);assert.equal(h.messages.length,0);h.send({type:'ready'});assert.equal(h.messages.length,1);assert.equal(h.messages[0].tokens[0].rect.left,10);
@@ -51,7 +51,7 @@ test('actual worker script renders a texture and transferable shadow frame from 
  const bytes=art.toBuffer('image/png'),messages=[];let fetches=0;
  const OffscreenCanvas=function(w,h){const c=createCanvas(w,h);c.convertToBlob=async()=>new Blob([c.toBuffer('image/png')]);c.transferToImageBitmap=()=>c;return c;};
  const ctx=vm.createContext({OffscreenCanvas,createImageBitmap:async blob=>loadImage(Buffer.from(await blob.arrayBuffer())),fetch:async()=>{fetches++;return {ok:true,blob:async()=>new Blob([bytes])};},self:{postMessage:m=>messages.push(m)},Blob});
- ctx.importScripts=()=>vm.runInContext(fs.readFileSync(require.resolve('../lighting.js'),'utf8'),ctx);ctx.self.CombatLighting=undefined;
+ ctx.importScripts=(...paths)=>paths.forEach(path=>vm.runInContext(fs.readFileSync(require.resolve('../'+path.split('?')[0]),'utf8'),ctx));ctx.self.CombatLighting=undefined;
  // The browser worker's self and globalThis are the same object.
  vm.runInContext('self=globalThis;self.postMessage=m=>messages.push(m);',Object.assign(ctx,{messages}));
  vm.runInContext(fs.readFileSync(require.resolve('../lighting-worker.js'),'utf8'),ctx);
@@ -103,4 +103,19 @@ test('desktop resolution is higher than mobile while staying world-space and bou
  assert.equal(desktop.left,0);assert.equal(desktop.top,0);assert.equal(desktop.pixelWidth,1920);assert.equal(desktop.pixelHeight,1080);assert.ok(desktop.pixelWidth>mobile.pixelWidth);
  const huge=L.shadowWorldViewport({width:16000,height:10000},2,3000000,2560);assert.ok(huge.pixelWidth<=2560&&huge.pixelWidth*huge.pixelHeight<3005000);
  const mobileTexture=L.lightTextureSize(world,600000,1200),desktopTexture=L.lightTextureSize(world,2000000,2048);assert.ok(desktopTexture.width>mobileTexture.width&&desktopTexture.width*desktopTexture.height<=2005000);
+});
+
+test('only opt-in animated assets schedule new worker frames; switching back to static stops the timer',()=>{
+ const previous=global.CombatAnimatedShadows,clock=Date.now;let now=10000;Date.now=()=>now;global.CombatAnimatedShadows=require('../animated-shadow.js');
+ try{
+  const h=harness();h.send({type:'ready'});
+  const image={complete:true,src:'https://example.test/tropa.webp',naturalWidth:48,naturalHeight:48},t={rect:{left:100,top:100,width:48,height:48},image};
+  const view=L.shadowWorldViewport({width:300,height:200});
+  const render=staticShadows=>h.r.render([light({shadowStatic:staticShadows})],[t],view,'s'+staticShadows);
+  render(true);assert.equal(h.messages[0].tokens[0].animationStart,undefined);h.frame(h.messages[0]);assert.equal(h.timers.size,0);
+  render(false);assert.equal(h.messages[1].tokens[0].animationStart,10000);h.frame(h.messages[1]);assert.equal(h.timers.size,0);
+  h.send({type:'animation-status',src:image.src,status:'animated'});assert.equal(h.timers.size,1);
+  now+=150;const [id,callback]=[...h.timers.entries()][0];h.timers.delete(id);callback();assert.equal(h.messages.length,3);h.frame(h.messages[2]);assert.equal(h.timers.size,1);
+  render(true);h.frame(h.messages[3]);assert.equal(h.timers.size,0);
+ }finally{global.CombatAnimatedShadows=previous;Date.now=clock;}
 });
