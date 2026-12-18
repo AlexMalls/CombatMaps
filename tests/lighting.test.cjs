@@ -523,3 +523,19 @@ test('animated formation ownership and ground contacts stay fixed when a weapon 
  // Animation uses the immutable poster layout while only the alpha changes.
  assert.equal(layout.labels[weapon],0);assert.deepEqual(layout.contacts,Lighting.createFormationLayout(poster,w,h,contacts).contacts);
 });
+
+test('the new square animated formation uses 22 calibrated ground contacts at all light heights',()=>{
+ const src='https://raw.githubusercontent.com/AlexMalls/CombatMaps/main/Midia/Storage/Tokens/Soldados%2001%20Animado.webp?raw=1';
+ const points=Lighting.formationContacts(src),fit={left:100,top:60,width:240,height:240};
+ assert.equal(points.length,22);assert.equal(new Set(points.map(c=>c.fx+':'+c.fy)).size,22);
+ assert.ok(points.every(c=>c.hx>0&&c.hy>0&&c.fx<1&&c.fy<1&&c.hy<c.fy));
+ for(const c of points){
+  const part={...c,left:c.hx-.04,top:c.hy-.035,right:c.hx+.04,bottom:c.fy,referenceHeight:1};
+  for(const direction of [0,45,135,225,315]){
+   const project=shadowHeight=>{const l=Lighting.prepare([cylindrical({x:240,y:200,width:25,height:25,direction,shadowHeight})],48)[0];return Lighting.projectShadowPart(Lighting.shadowProjection(l,fit),l,fit,part)};
+   const a=project(0),b=project(100);assert.equal(a.ax,b.ax);assert.equal(a.ay,b.ay);assert.ok(a.length>b.length);
+  }
+ }
+ assert.equal(Lighting.formationContacts('Soldados 01 Animado.webp'),points);
+ assert.equal(Lighting.formationContacts('Tropa_Leve.webp').length,36);
+});

@@ -918,13 +918,15 @@
       animation: movement-guide-flow 560ms linear infinite;
     }
     .mass-movement-guides { position:absolute; inset:0; width:100%; height:100%; overflow:hidden; pointer-events:none; }
-    .mass-movement-guides path { fill:none; stroke-width:2.5; stroke-linecap:round; stroke-dasharray:7 5; vector-effect:non-scaling-stroke; animation:mass-movement-guide-flow 560ms linear infinite; }
-    @keyframes mass-movement-guide-flow { from { stroke-dashoffset:0; } to { stroke-dashoffset:-12; } }
+    .mass-movement-guides path { fill:none; stroke-width:2.5; stroke-linecap:round; stroke-dasharray:7 5; vector-effect:non-scaling-stroke; animation:none; }
     .mass-movement-guides text { fill:var(--color-move-target); text-anchor:middle; dominant-baseline:middle; font-family:var(--font-interface); font-weight:600; }
     .movement-guides[data-invalid="true"] .mass-movement-guides path { stroke:var(--color-move-target-invalid); }
     [data-mass-selection="true"] [data-type="token"][data-selected="true"]::after { box-shadow:none; transition:none; }
     [data-mass-selection="true"] [data-type="token"][data-selected="true"]::before { text-shadow:none; transition:none; }
-    [data-mass-selection="true"] .grid-point-marker { box-shadow:none; text-shadow:none; }
+    [data-mass-selection="true"] .grid-point-marker, [data-mass-moves="true"] .grid-point-marker { box-shadow:none; text-shadow:none; }
+    html:not([data-token-selection-style="square"]) [data-mass-selection="true"] [data-type="token"][data-selected="true"][data-selection-outline="true"]::after {
+      background-image:var(--token-outline-raster,var(--token-outline-image));
+    }
     @keyframes movement-guide-flow {
       from { -webkit-mask-position: 0 0; mask-position: 0 0; }
       to { -webkit-mask-position: 0.85rem 0; mask-position: 0.85rem 0; }
@@ -1496,7 +1498,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=stablecast12">
+  <link rel="stylesheet" href="lighting.css?v=formationperf13">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -2001,14 +2003,14 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js?v=selection-style1"></script>
-  <script src="camera-raster.js?v=stablecast12"></script>
-  <script src="animated-shadow.js?v=stablecast12"></script>
-  <script src="lighting-worker-client.js?v=stablecast12"></script>
-  <script src="lighting.js?v=stablecast12"></script>
+  <script src="camera-raster.js?v=formationperf13"></script>
+  <script src="animated-shadow.js?v=formationperf13"></script>
+  <script src="lighting-worker-client.js?v=formationperf13"></script>
+  <script src="lighting.js?v=formationperf13"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js?v=catalog-delete1"></script>
   <script src="token-motion.js?v=motion3"></script>
-  <script src="token-selection-outline.js?v=outline3"></script>
+  <script src="token-selection-outline.js?v=outline4"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
 (function(root){
@@ -5298,7 +5300,7 @@
           if(number!==undefined){if(token.dataset.selectionNumber!==number)token.dataset.selectionNumber=number;}
           else if(token.dataset.selectionNumber!==undefined)token.removeAttribute("data-selection-number");
         }
-        workspaceLayers.dataset.massSelection=String(order.length>=48);
+        const mass=String(order.length>=24);if(workspaceLayers.dataset.massSelection!==mass)workspaceLayers.dataset.massSelection=mass;
       }
 
       // O índice pertence à seleção, não à posição compactada da lista de destinos.
@@ -5468,14 +5470,14 @@
         return label;
       }
 
-      // Keep the animated SVG mounted during updates; do not restart its animation.
+      // Keep the shared SVG mounted during updates.
       function clearMovementVisuals(host,keepMass){
         if(!keepMass){host.replaceChildren();return;}
         const svg=host.querySelector(":scope > .mass-movement-guides");
         for(const child of Array.from(host.children))if(child!==svg)child.remove();
       }
 
-      // One animated path and one gradient per formation, never per token.
+      // One static dashed path and one gradient per formation, never per token.
       function renderMassMovementGuides(host,moves) {
         let svg=host.querySelector(":scope > .mass-movement-guides");
         if(!svg){
@@ -5527,7 +5529,7 @@
         const key=JSON.stringify([state.size,origin,scale,moves.map(({from,to})=>[from.col,from.row,from.size,to.col,to.row,to.size])]);
         if(movementGuidesLayer.dataset.renderKey===key)return;
         movementGuidesLayer.dataset.renderKey=key;
-        if(moves.length>=48){
+        if(moves.length>=24){
           if(!movementGuidesLayer.querySelector(":scope > .mass-movement-guides"))movementGuidesLayer.textContent="";
           renderMassMovementGuides(movementGuidesLayer,moves);return;
         }
@@ -5932,14 +5934,14 @@
         return true;
       }
 
-      function tokenFits(col, row, size) {
-        const cell = state.size;
-        const origin = getGridOrigin(cell);
+      function tokenFits(col, row, size, bounds=null) {
+        const cell = bounds?.cell??state.size;
+        const origin = bounds?.origin??getGridOrigin(cell);
         const left = origin.x + col * cell;
         const top = origin.y + row * cell;
         return left >= 0 && top >= 0 &&
-          left + size * cell <= workspaceLayers.clientWidth &&
-          top + size * cell <= workspaceLayers.clientHeight;
+          left + size * cell <= (bounds?.width??workspaceLayers.clientWidth) &&
+          top + size * cell <= (bounds?.height??workspaceLayers.clientHeight);
       }
 
       function beginTokenResize(event, token, corner) {
@@ -6168,8 +6170,9 @@
       // Reuse the same destination nodes throughout a drag; only changed cells are written.
       function syncGridPointMarkerData(data,baseCount,invalid) {
         const old=gridPointMarkers.slice(baseCount),byIndex=new Map(old.map((marker,index)=>[marker.selectionIndex??(baseCount+index),marker]));
-        const next=[], geometry=[state.size,workspaceLayers.clientWidth,workspaceLayers.clientHeight].join(",");
-        const origin={x:workspaceLayers.clientWidth/2-state.size/2,y:workspaceLayers.clientHeight/2-state.size/2};
+        const width=workspaceLayers.clientWidth,height=workspaceLayers.clientHeight;
+        const next=[],geometry=[state.size,width,height].join(",");
+        const origin={x:width/2-state.size/2,y:height/2-state.size/2};
         const layout={cell:state.size,origin};
         data.forEach((value,index)=>{
           const selectionIndex=value.selectionIndex??(baseCount+index);
@@ -6213,6 +6216,9 @@
           : 1;
         const deltaCol = Math.round(rawCol * gain);
         const deltaRow = Math.round(rawRow * gain);
+        // The snapped destination is unchanged; do not rebuild the occupancy,
+        // destination nodes or guides for sub-cell pointer motion.
+        if(session.previewResult?.deltaCol===deltaCol&&session.previewResult.deltaRow===deltaRow)return session.previewResult;
         const candidates = session.tokens.map(token => {
           const source = session.sourceStates.get(token);
           return {
@@ -6222,26 +6228,38 @@
           };
         });
         const selectedSet = new Set(session.tokens);
+        const width=workspaceLayers.clientWidth,height=workspaceLayers.clientHeight;
+        const bounds={cell,origin:{x:width/2-cell/2,y:height/2-cell/2},width,height};
         const occupied=buildMovementOccupancy(selectedSet);
         let invalid=false;
         for(const candidate of candidates){
-          if(!tokenFits(candidate.col,candidate.row,candidate.size)||occupied.overlaps(candidate)){invalid=true;break;}
+          if(!tokenFits(candidate.col,candidate.row,candidate.size,bounds)||occupied.overlaps(candidate)){invalid=true;break;}
           occupied.add(candidate);
         }
-        return { candidates, invalid, deltaCol, deltaRow };
+        return session.previewResult={ candidates, invalid, deltaCol, deltaRow };
       }
 
-      function renderBlockProjection(clientX, clientY) {
+      function renderBlockProjection(clientX, clientY, immediate=false) {
         const session = blockProjectionSession;
         if (!session) return;
         session.currentX = clientX;
         session.currentY = clientY;
-        const result = buildBlockProjection(session, clientX, clientY);
-        session.invalid = result.invalid;
-        session.deltaCol = result.deltaCol;
-        session.deltaRow = result.deltaRow;
-        session.candidates = result.candidates;
-        replaceGridPointMarkersFromData(result.candidates.map(p => ({ ...p, groupId: session.groupId })), { invalid: result.invalid });
+        if(immediate){
+          if(session.previewFrame)cancelAnimationFrame(session.previewFrame);
+          session.previewFrame=0;
+          paintBlockProjection(session);return;
+        }
+        if(!session.previewFrame)session.previewFrame=requestAnimationFrame(()=>{
+          session.previewFrame=0;if(blockProjectionSession===session)paintBlockProjection(session);
+        });
+      }
+
+      function paintBlockProjection(session) {
+        const result = buildBlockProjection(session, session.currentX, session.currentY);
+        if(session.paintedResult===result)return;
+        session.paintedResult=result;
+        session.invalid=result.invalid;session.deltaCol=result.deltaCol;session.deltaRow=result.deltaRow;session.candidates=result.candidates;
+        replaceGridPointMarkersFromData(result.candidates.map(p=>({...p,groupId:session.groupId})),{invalid:result.invalid});
       }
 
       function beginBlockProjection(startX, startY, currentX, currentY, pointerType) {
@@ -6275,13 +6293,17 @@
           y: Math.round(startY),
           sensitivity: state.blockSensitivity
         });
-        renderBlockProjection(currentX, currentY);
+        renderBlockProjection(currentX, currentY,true);
         return true;
       }
 
       function finishBlockProjection(cancelled = false) {
         const session = blockProjectionSession;
         if (!session) return;
+        if(!cancelled){
+          session.previewResult=null; // validate against the latest occupancy on release
+          renderBlockProjection(session.currentX,session.currentY,true);
+        }else if(session.previewFrame)cancelAnimationFrame(session.previewFrame);
         blockProjectionSession = null;
         if (cancelled || session.invalid || (session.deltaCol === 0 && session.deltaRow === 0)) {
           replaceGridPointMarkersFromData(session.previousMarkers);
@@ -6503,6 +6525,8 @@
         const pendingTokens = session.pendingTokens;
         if (!pendingTokens.length) return { candidates: [], invalid: false };
         const selectedSet = new Set(session.selectedTokens);
+        const cell=state.size,width=workspaceLayers.clientWidth,height=workspaceLayers.clientHeight;
+        const bounds={cell,origin:{x:width/2-cell/2,y:height/2-cell/2},width,height};
         const requestedCount = getFormationRequestedCount(session, clientX, clientY);
         const firstSize = getTokenGridState(pendingTokens[0]).size;
         const first = getGridCellAtClient(session.startX, session.startY, firstSize);
@@ -6510,7 +6534,7 @@
         const establishedDestinations=gridPointMarkers.slice(0,session.baseCount);
         const occupied=buildMovementOccupancy(selectedSet), formation=createMovementOccupancy();
         establishedDestinations.forEach(p=>formation.add(p));
-        let invalid=!tokenFits(first.col,first.row,first.size)||occupied.overlaps(first)||formation.overlaps(first);
+        let invalid=!tokenFits(first.col,first.row,first.size,bounds)||occupied.overlaps(first)||formation.overlaps(first);
         formation.add(first);
 
         const dx = clientX - session.startX;
@@ -6549,7 +6573,7 @@
             if(candidateKey===lastCandidateKey)continue;
             lastCandidateKey=candidateKey;
             if(formation.overlaps(candidate))continue;
-            if (!tokenFits(candidate.col, candidate.row, candidate.size)) continue;
+            if (!tokenFits(candidate.col, candidate.row, candidate.size,bounds)) continue;
             chosen = candidate;
             break;
           }
@@ -6560,23 +6584,36 @@
             size
           };
           candidates.push(candidate);
-          if (!chosen || !tokenFits(candidate.col, candidate.row, candidate.size)) invalid = true;
+          if (!chosen || !tokenFits(candidate.col, candidate.row, candidate.size,bounds)) invalid = true;
           if(formation.overlaps(candidate)||occupied.overlaps(candidate))invalid=true;
           formation.add(candidate);
         }
         return { candidates, invalid };
       }
 
-      function renderFormationPlacement(clientX, clientY) {
-        if (!formationSession) return;
-        formationSession.currentX = clientX;
-        formationSession.currentY = clientY;
-        const result = buildFormationCandidates(formationSession, clientX, clientY);
-        formationSession.invalid = result.invalid;
-        formationSession.candidates = result.candidates;
-        setFormationMarkers(formationSession, result.candidates, result.invalid);
-        positionFormationGuide(formationSession.startX, formationSession.startY, clientX, clientY);
-        moveMagicTrail(clientX, clientY);
+      function renderFormationPlacement(clientX, clientY, immediate=false) {
+        const session=formationSession;
+        if (!session) return;
+        session.currentX=clientX;session.currentY=clientY;
+        if(immediate){
+          if(session.previewFrame)cancelAnimationFrame(session.previewFrame);
+          session.previewFrame=0;paintFormationPlacement(session);return;
+        }
+        if(!session.previewFrame)session.previewFrame=requestAnimationFrame(()=>{
+          session.previewFrame=0;if(formationSession===session)paintFormationPlacement(session);
+        });
+      }
+
+      function paintFormationPlacement(session) {
+        const {currentX:clientX,currentY:clientY}=session;
+        const result=buildFormationCandidates(session,clientX,clientY);
+        const old=session.candidates;
+        const unchanged=session.previewPainted&&session.invalid===result.invalid&&old.length===result.candidates.length&&old.every((p,i)=>p.col===result.candidates[i].col&&p.row===result.candidates[i].row&&p.size===result.candidates[i].size);
+        session.invalid=result.invalid;session.candidates=result.candidates;session.previewPainted=true;
+        if(!unchanged)setFormationMarkers(session,result.candidates,result.invalid);
+        positionFormationGuide(session.startX,session.startY,clientX,clientY);
+        if(session.pendingTokens.length<24)moveMagicTrail(clientX,clientY);
+        else positionMagicGlow(clientToWorkspaceLayer(clientX,clientY));
       }
 
       function beginFormationPlacement(candidate) {
@@ -6612,15 +6649,19 @@
         lastCanvasPress = null;
         workspaceCard.dataset.formationActive = "true";
         workspaceCard.setPointerCapture?.(candidate.pointerId);
-        startMagicTrail(candidate.currentX, candidate.currentY, candidate.pointerType);
-        positionFormationGuide(candidate.startX, candidate.startY, candidate.currentX, candidate.currentY);
-        renderFormationPlacement(candidate.currentX, candidate.currentY);
+        // Decorative full-world particle canvas is disproportionately expensive
+        // for a large formation, especially on a high-DPR tablet.
+        if(pendingTokens.length<24)startMagicTrail(candidate.currentX,candidate.currentY,candidate.pointerType);
+        else {formationMagic.dataset.active="true";formationMagic.dataset.pointerType=candidate.pointerType;positionMagicGlow(clientToWorkspaceLayer(candidate.currentX,candidate.currentY));}
+        renderFormationPlacement(candidate.currentX,candidate.currentY,true);
         return true;
       }
 
       function finishFormationPlacement(cancelled = false) {
         const session = formationSession;
         if (!session) return;
+        if(!cancelled)renderFormationPlacement(session.currentX,session.currentY,true);
+        else if(session.previewFrame)cancelAnimationFrame(session.previewFrame);
         formationSession = null;
         workspaceCard.dataset.formationActive = "false";
         releaseWorkspacePointer(session.pointerId);
@@ -7477,6 +7518,7 @@
         desktopBlockCandidate = null;
         releaseWorkspacePointer(candidate.pointerId);
         if (!candidate.active) return;
+        if(blockProjectionSession){blockProjectionSession.currentX=event.clientX;blockProjectionSession.currentY=event.clientY;}
         finishBlockProjection(false);
         suppressContextMenuUntil = performance.now() + 900;
         if (event.cancelable) event.preventDefault();
@@ -7561,6 +7603,7 @@
         canvasTapCandidates.delete(event.pointerId);
         window.clearTimeout(candidate.holdTimer);
         if (candidate.formationActive) {
+          if(formationSession){formationSession.currentX=event.clientX;formationSession.currentY=event.clientY;}
           finishFormationPlacement(false);
           return;
         }
@@ -8345,8 +8388,23 @@
           }
         },[start.x,start.y,start.x,start.y]);
       }
+      function syncMassRemoteMarkers(visual,moves,layout) {
+        if(!visual.moveMarkers){clearMovementVisuals(visual.moveLayer,true);visual.moveMarkers=new Map();}
+        const wanted=new Set();
+        for(const move of moves){
+          wanted.add(move.id);let item=visual.moveMarkers.get(move.id);
+          if(!item){const node=document.createElement("span");node.className="grid-point-marker";node.dataset.sharedMove=move.id;visual.moveLayer.append(node);item={node,key:""};visual.moveMarkers.set(move.id,item);}
+          const key=[move.to.col,move.to.row,move.to.size,move.number].join(",");
+          if(item.key!==key){item.key=key;setGridPointMarkerGeometry(item.node,move.to.col,move.to.row,move.to.size,move.number,layout);}
+        }
+        for(const [id,item] of visual.moveMarkers)if(!wanted.has(id)){item.node.remove();visual.moveMarkers.delete(id);}
+        renderMassMovementGuides(visual.moveLayer,moves);
+      }
+
       function renderSharedDemonstrations(shared, self, now) {
         const visible = SharedDemonstrations.visible(shared, activeSceneId, self, now, movementQueue), world = getWorldDimensions();
+        const massRemote=String(visible.reduce((n,entry)=>n+entry.moves.length,0)>=24);
+        if(workspaceLayers.dataset.massRemotePlanning!==massRemote)workspaceLayers.dataset.massRemotePlanning=massRemote;
         const localCells = new Set(highlightCells.keys());
         if (highlightSession) for (const key of highlightSession.preview.keys()) {
           if (highlightSession.erase) localCells.delete(key); else localCells.add(key);
@@ -8382,21 +8440,20 @@
           const rulerText=entry.ruler?rulerNumberFormat.format(getRulerDistance(entry.ruler.start,entry.ruler.end,state.distance)):"";
           syncRemoteLine(visual,"preview",entry.preview,previewText,center,scale);
           syncRemoteLine(visual,"ruler",entry.ruler,rulerText,center,scale);
-          // Preserve the existing movement marker/guide rendering, with no added motion.
-          const movesKey=JSON.stringify([entry.moves,scale,state.distance,state.cameraX,state.cameraY]);
+          const mass=entry.moves.length>=24,movesKey=JSON.stringify([entry.moves,scale,state.distance]);
           if(movesKey!==visual.movesKey){
-            visual.movesKey=movesKey;clearMovementVisuals(visual.moveLayer,entry.moves.length>=48);
+            visual.movesKey=movesKey;visual.moveLayer.dataset.massMoves=String(mass);
+            if(mass){syncMassRemoteMarkers(visual,entry.moves,{cell,origin});continue;}
+            visual.moveMarkers=null;clearMovementVisuals(visual.moveLayer,false);
           for (const move of entry.moves) {
             const marker = document.createElement("span"); marker.className = "grid-point-marker"; marker.dataset.sharedMove = move.id;
             setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); visual.moveLayer.append(marker);
-            if(entry.moves.length>=48)continue;
             appendMovementDistanceLabel(visual.moveLayer, move.from, move.to);
             const source = getGridFootprintRect(move.from.col, move.from.row, move.from.size), target = getGridFootprintRect(move.to.col, move.to.row, move.to.size);
             const start = getRectEdgePointToward(source, target.centerX, target.centerY), end = getRectEdgePointToward(target, source.centerX, source.centerY);
             const dx = end.x - start.x, dy = end.y - start.y, length = Math.hypot(dx, dy);
             if (length >= 6) { const guide = document.createElement("span"); guide.className = "movement-guide"; Object.assign(guide.style, { left: `${start.x}px`, top: `${start.y}px`, width: `${length}px`, transform: `translateY(-50%) rotate(${Math.atan2(dy, dx)}rad)` }); visual.moveLayer.append(guide); }
           }
-          if(entry.moves.length>=48)renderMassMovementGuides(visual.moveLayer,entry.moves);
           }
         }
       }
@@ -8491,17 +8548,19 @@
           list.append(card);
         }
         const pendingMoves=pending.filter(r=>r.sceneId===activeSceneId&&r.gridSize===state.size).flatMap(request=>request.moves.map(move=>({request,move})));
-        clearMovementVisuals(pendingMovementLayer,pendingMoves.length>=48);
+        pendingMovementLayer.dataset.massMoves=String(pendingMoves.length>=24);
+        clearMovementVisuals(pendingMovementLayer,pendingMoves.length>=24);
+        const pendingLayout={cell:state.size,origin:getGridOrigin()};
         for(const {request,move} of pendingMoves){
           const marker = document.createElement("span"); marker.className = "grid-point-marker"; marker.dataset.pendingMove = request.id;
-          setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number); pendingMovementLayer.append(marker);
-          if(pendingMoves.length>=48)continue;
+          setGridPointMarkerGeometry(marker, move.to.col, move.to.row, move.to.size, move.number,pendingLayout); pendingMovementLayer.append(marker);
+          if(pendingMoves.length>=24)continue;
           appendMovementDistanceLabel(pendingMovementLayer, move.from, move.to);
           const source = getGridFootprintRect(move.from.col, move.from.row, move.from.size), target = getGridFootprintRect(move.to.col, move.to.row, move.to.size);
           const start = getRectEdgePointToward(source, target.centerX, target.centerY), end = getRectEdgePointToward(target, source.centerX, source.centerY), dx = end.x - start.x, dy = end.y - start.y;
           const guide = document.createElement("span"); guide.className = "movement-guide"; Object.assign(guide.style, { left: `${start.x}px`, top: `${start.y}px`, width: `${Math.hypot(dx, dy)}px`, transform: `translateY(-50%) rotate(${Math.atan2(dy, dx)}rad)` }); pendingMovementLayer.append(guide);
         }
-        if(pendingMoves.length>=48)renderMassMovementGuides(pendingMovementLayer,pendingMoves.map(item=>item.move));
+        if(pendingMoves.length>=24)renderMassMovementGuides(pendingMovementLayer,pendingMoves.map(item=>item.move));
         const last = (movementQueue.decisions || []).filter(r => r.actorId === browserPreferences.playerId).at(-1);
         if (last && !pending.some(r => r.actorId === browserPreferences.playerId)) movementMessage(last.status === "accepted" ? "Movimento aprovado." : `Movimento recusado. ${last.reason || ""}`);
       }

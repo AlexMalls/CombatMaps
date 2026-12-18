@@ -160,10 +160,20 @@ const TROPA_LEVE_CONTACTS=[
  [414,352,406,490],[527,290,540,400],[623,306,625,409],[706,323,720,434],[805,355,812,461],[96,477,114,626],
  [238,488,245,637],[300,414,303,527],[365,503,369,613],[487,415,474,627],[646,419,648,564],[746,430,753,621]
 ].map(([hx,hy,fx,fy])=>({hx:(hx+.5)/864,hy:(hy+.5)/648,fx:(fx+.5)/864,fy:(fy+.5)/648}));
+// The square 896×896 replacement artwork has a different arrangement of
+// 22 soldiers. These points were measured on its actual 550px poster preview.
+const SOLDADOS_ANIMADO_CONTACTS=[
+ [48,119,54,218],[127,90,125,178],[210,108,210,192],[282,75,282,190],
+ [368,109,363,212],[428,102,433,184],[495,116,506,209],[109,186,109,290],
+ [181,196,185,310],[254,198,254,284],[392,202,405,306],[471,194,488,295],
+ [56,255,45,343],[123,287,115,385],[223,297,222,412],[300,232,300,357],
+ [462,293,461,403],[54,350,48,462],[137,401,151,527],[259,407,247,535],
+ [344,358,348,534],[505,406,518,527]
+].map(([hx,hy,fx,fy])=>({hx:(hx+.5)/550,hy:(hy+.5)/550,fx:(fx+.5)/550,fy:(fy+.5)/550}));
 function formationContacts(src){
  if(typeof src!=='string')return null;
  let path=src.split(/[?#]/)[0];try{path=decodeURIComponent(path);}catch{}
- return /(?:^|\/)Soldados 01 PNG\.png$/i.test(path)?SOLDIER_CONTACTS:/(?:^|\/)Tropa_Leve\.webp$/i.test(path)?TROPA_LEVE_CONTACTS:null;
+ return /(?:^|\/)Soldados 01 PNG\.png$/i.test(path)?SOLDIER_CONTACTS:/(?:^|\/)Tropa_Leve\.webp$/i.test(path)?TROPA_LEVE_CONTACTS:/(?:^|\/)Soldados 01 Animado\.webp$/i.test(path)?SOLDADOS_ANIMADO_CONTACTS:null;
 }
 function pointSegmentDistance(x,y,c,aspect=1){
  const dx=(c.fx-c.hx)*aspect,dy=c.fy-c.hy,ox=(x-c.hx)*aspect,oy=y-c.hy,t=clamp((ox*dx+oy*dy)/(dx*dx+dy*dy||1),0,1);
@@ -374,26 +384,46 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000';ctx.fillRect(0,0,mask.width,mask.height);
   return mask;
  }
+ // Formation ownership does not change between animation frames. Reuse
+ // its rasterized partitions; only the current frame alpha needs masking.
+ const partitionPlans=new WeakMap();
  function partsFor(mask,contacts,layout=null){
   const w=mask.width,h=mask.height,formation=!!layout;
   if(!contacts?.length)contacts=[{hx:.5,hy:0,fx:.5,fy:1}];
   if(contacts.length===1){const c=contacts[0];return [{...c,referenceHeight:Math.max(.04,c.fy-c.hy),left:0,top:0,right:1,bottom:1,mask}];}
   const partitionScale=Math.min(1,256/Math.max(w,h));
   const partition=layout||createFormationLayout(null,Math.max(1,Math.round(w*partitionScale)),Math.max(1,Math.round(h*partitionScale)),contacts,1);
-  const {width:pw,height:ph,labels}=partition,groups=partition.contacts.map(c=>({...c,left:w,top:h,right:0,bottom:0}));
-  const labelAt=(x,y)=>labels[Math.min(ph-1,Math.floor(y*ph/h))*pw+Math.min(pw-1,Math.floor(x*pw/w))];
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const g=groups[labelAt(x,y)];g.left=Math.min(g.left,x);g.top=Math.min(g.top,y);g.right=Math.max(g.right,x+1);g.bottom=Math.max(g.bottom,y+1);
+  let plans=partitionPlans.get(partition);
+  if(!plans){plans=new Map();partitionPlans.set(partition,plans);}
+  const key=w+'x'+h;
+  let plan=plans.get(key);
+  if(!plan){
+   const {width:pw,height:ph,labels}=partition,groups=partition.contacts.map(c=>({...c,left:w,top:h,right:0,bottom:0}));
+   const labelAt=(x,y)=>labels[Math.min(ph-1,Math.floor(y*ph/h))*pw+Math.min(pw-1,Math.floor(x*pw/w))];
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const g=groups[labelAt(x,y)];g.left=Math.min(g.left,x);g.top=Math.min(g.top,y);g.right=Math.max(g.right,x+1);g.bottom=Math.max(g.bottom,y+1);}
+   plan=groups.map((g,i)=>{
+    g.bottom=Math.min(g.bottom,formation?Math.floor(g.fy*h)+1:Math.ceil(g.fy*h));
+    const width=g.right-g.left,height=g.bottom-g.top;if(width<=0||height<=0)return null;
+    const ownership=makeCanvas();ownership.width=width;ownership.height=height;
+    const ctx=ownership.getContext('2d');if(!ctx)throw Error('Memória de sombra indisponível');
+    const pixels=ctx.createImageData(width,height);
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(labelAt(x+g.left,y+g.top)===i)pixels.data[(y*width+x)*4+3]=255;
+    ctx.putImageData(pixels,0,0);
+    return {g,ownership,width,height};
+   }).filter(Boolean);
+   if(formation){
+    if(plans.size>=2){const oldest=plans.keys().next().value;for(const p of plans.get(oldest))p.ownership.width=p.ownership.height=1;plans.delete(oldest);}
+    plans.set(key,plan);
+   }
   }
-  // Individual figures retain physical scale relative to the full formation.
-  const referenceHeight=1;
-  return groups.map((g,i)=>{
-   g.bottom=Math.min(g.bottom,formation?Math.floor(g.fy*h)+1:Math.ceil(g.fy*h));
-   const width=g.right-g.left,height=g.bottom-g.top;if(width<=0||height<=0)return null;
-   const part=makeCanvas();part.width=width;part.height=height;const ctx=part.getContext('2d');if(!ctx)throw Error('Memória de sombra indisponível');const pixels=ctx.createImageData(width,height);
-   for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(labelAt(x+g.left,y+g.top)===i)pixels.data[(y*width+x)*4+3]=255;
-   ctx.putImageData(pixels,0,0);ctx.globalCompositeOperation='destination-in';ctx.drawImage(mask,-g.left,-g.top);
-   return {fx:g.fx,fy:g.fy,hx:g.hx,hy:g.hy,referenceHeight,left:g.left/w,top:g.top/h,right:g.right/w,bottom:g.bottom/h,mask:part};
-  }).filter(Boolean);
+  return plan.map(({g,ownership,width,height})=>{
+   const part=formation?makeCanvas():ownership;
+   if(formation){part.width=width;part.height=height;}
+   const ctx=part.getContext('2d');if(!ctx)throw Error('Memória de sombra indisponível');
+   if(formation)ctx.drawImage(ownership,0,0);
+   ctx.globalCompositeOperation='destination-in';ctx.drawImage(mask,-g.left,-g.top);
+   return {fx:g.fx,fy:g.fy,hx:g.hx,hy:g.hy,referenceHeight:1,left:g.left/w,top:g.top/h,right:g.right/w,bottom:g.bottom/h,mask:part};
+  });
  }
  function contactsFor(mask){
   let reduced=mask;try{
@@ -403,9 +433,10 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
  }
  function evictSprite(cache,max){
   if(cache.size<=max)return;const key=cache.keys().next().value,value=cache.get(key);cache.delete(key);
-  // High-resolution masks occupy substantially more memory than overview
-  // masks; release evicted backing stores instead of waiting for Safari GC.
-  if(maskLimit>256&&value){for(const layer of new Set([value.mask,...value.parts.map(p=>p.mask)]))layer.width=layer.height=1;}
+  // Animated formations can own hundreds of small canvases even at overview
+  // resolution. Release evicted backing stores instead of waiting for Safari GC.
+  if(value){for(const layer of new Set([value.mask,...value.parts.map(p=>p.mask)]))layer.width=layer.height=1;}
+  if(cache===sprites&&value?.layout){const plans=partitionPlans.get(value.layout);if(plans)for(const plan of plans.values())for(const p of plan)p.ownership.width=p.ownership.height=1;partitionPlans.delete(value.layout);}
  }
  function silhouette(image){
   const src=image.currentSrc||image.src;if(!image.complete||!image.naturalWidth||!image.naturalHeight)return null;
@@ -421,7 +452,7 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   const mask=buildMask(image);if(!mask)return null;
   const known=formationContacts(src),contacts=known||contactsFor(mask);
   let layout=null;
-  if(known===TROPA_LEVE_CONTACTS){
+  if(known===TROPA_LEVE_CONTACTS||known===SOLDADOS_ANIMADO_CONTACTS){
    // Overview and detail use the identical poster and normalized partition.
    const reference=buildMask(image.shadowReference||image,256)||mask;
    let alpha=null;try{alpha=reference.getContext('2d').getImageData(0,0,reference.width,reference.height).data;}catch{}
@@ -838,7 +869,7 @@ function create(o){
  const detailCanvas=o.detailShadowCanvas;
  const detailFallback=view=>detailCanvas?createShadowRenderer(detailCanvas,schedule,{cacheBytes:lowPower?4*1024*1024:8*1024*1024,reuseParallel:true,normalBlend:true,maskLimit:view.maskLimit,maxSprites:lowPower?8:16,maxAnimatedSprites:12}):null;
  const fallback=()=>createShadowRenderer(o.shadowCanvas,schedule,{cacheBytes:lowPower?6*1024*1024:16*1024*1024,reuseParallel:true,normalBlend:true});
- const shadowRenderer=o.shadowCanvas?(root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,detailCanvas,detailFallback,fallback,onAnimationChange:schedule,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
+ const shadowRenderer=o.shadowCanvas?(root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,detailCanvas,detailFallback,fallback,isBusy:()=>workspace.dataset.massSelection==="true"||workspace.dataset.massRemotePlanning==="true",onAnimationChange:schedule,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  const rectangleControls=by('light-rectangle-controls'),rectangleWidth=by('light-rectangle-width'),rectangleWidthNumber=by('light-rectangle-width-number'),rectangleHeight=by('light-rectangle-height'),rectangleHeightNumber=by('light-rectangle-height-number'),radiusControls=by('light-radius-controls'),apertureControls=by('light-aperture-controls'),distanceControls=by('light-distance-controls'),shadowDynamicControls=by('light-shadow-dynamic-controls');
  const shadowStatic=by('light-shadow-static'),shadowEnabled=by('light-shadow-enabled'),shadowIntensity=by('light-shadow-intensity'),shadowIntensityNumber=by('light-shadow-intensity-number'),shadowHeight=by('light-shadow-height'),shadowHeightNumber=by('light-shadow-height-number'),shadowDynamic=by('light-shadow-dynamic'),shadowDefinition=by('light-shadow-definition'),shadowDefinitionNumber=by('light-shadow-definition-number');

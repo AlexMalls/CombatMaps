@@ -116,13 +116,26 @@
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'"><path d="'+path+'" fill="none" stroke="#073d3d" stroke-opacity=".72" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/><path d="'+path+'" fill="none" stroke="#cfffe8" stroke-opacity=".78" stroke-width="1.4" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>';
   return 'url("data:image/svg+xml,'+encodeURIComponent(svg)+'")';
  }
+ // Bulk selections reuse a single bitmap rather than rasterizing the
+ // same complex vector outline separately for every selected token.
+ function rasterUrl(outline,canvas){
+  if(typeof root.Path2D!=='function'||typeof canvas.toDataURL!=='function')return null;
+  try{
+   canvas.width=outline.width*2;canvas.height=outline.height*2;
+   const ctx=canvas.getContext('2d');ctx.scale(2,2);ctx.lineJoin=ctx.lineCap='round';
+   const path=new root.Path2D(outline.path),factor=Math.max(outline.width,outline.height)/96;
+   ctx.strokeStyle='rgba(7,61,61,.72)';ctx.lineWidth=3*factor;ctx.stroke(path);
+   ctx.strokeStyle='rgba(207,255,232,.78)';ctx.lineWidth=1.4*factor;ctx.stroke(path);
+   return 'url("'+canvas.toDataURL('image/png')+'")';
+  }catch{return null;}
+ }
  function create({makeCanvas=()=>document.createElement('canvas'),loadImage=src=>new Promise((resolve,reject)=>{const image=new Image();image.crossOrigin='anonymous';image.onload=()=>resolve(image);image.onerror=reject;image.src=src;}),schedule=fn=>setTimeout(fn,0),maxAssets=96,isEnabled=()=>true}={}){
   const cache=new Map(),applied=new WeakMap(),queue=[];let queued=false;
   const srcOf=image=>image?.src||'';
   function read(image){
    const scale=MAX_SIDE/Math.max(image.naturalWidth,image.naturalHeight),w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale)),canvas=makeCanvas();
    canvas.width=w;canvas.height=h;
-   try{const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,w,h);const outline=makeOutline(ctx.getImageData(0,0,w,h).data,w,h);return outline?{...outline,url:svgUrl(outline)}:null;}
+   try{const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(image,0,0,w,h);const outline=makeOutline(ctx.getImageData(0,0,w,h).data,w,h);return outline?{...outline,url:svgUrl(outline),raster:rasterUrl(outline,canvas)}:null;}
    finally{canvas.width=canvas.height=1;}
   }
   function pump(){
@@ -150,6 +163,7 @@
    request(src,image).then(outline=>{
     if(applied.get(token)!==state||srcOf(token.querySelector('.token__image'))!==src||!outline)return;
     token.style.setProperty('--token-outline-image',outline.url);
+    token.style.setProperty('--token-outline-raster',outline.raster||outline.url);
     token.style.setProperty('--token-outline-width',outline.displayWidth+'%');
     token.style.setProperty('--token-outline-height',outline.displayHeight+'%');
     token.dataset.selectionOutline='true';

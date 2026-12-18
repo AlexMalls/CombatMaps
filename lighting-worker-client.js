@@ -2,7 +2,7 @@
 'use strict';
 // One running frame + one replaceable pending frame. A slow worker never
 // builds a backlog; input and the token compositor remain independently live.
-function create({canvas,fallback,detailCanvas=null,detailFallback=null,onTexture=()=>{},onStatus=()=>{},onAnimationChange=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=stablecast12'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
+function create({canvas,fallback,detailCanvas=null,detailFallback=null,onTexture=()=>{},onStatus=()=>{},onAnimationChange=()=>{},isBusy=()=>false,workerFactory=()=>new Worker('lighting-worker.js?v=formationperf13'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
  let worker=null,ready=false,failed=false,inflight=null,pending=null,latest=null,signature='',epoch=0,nextId=0,timeout=0,context=null,local=null,textureUrl=null,textureKey='',fallbackTexturePending='',fallbackTimer=0;
  let requestedDetail=null,detailReady=null,detailGesture=false,detailContext=null,detailLocal=null,detailLocalLimit=0,detailRevision=0,detailAllowed=true,detailAnimation=null,detailDirty=false,lastContentKey='';
  const viewKey=view=>JSON.stringify(view);
@@ -46,7 +46,7 @@ function create({canvas,fallback,detailCanvas=null,detailFallback=null,onTexture
   if(animationTimer){clearTimer(animationTimer);animationTimer=0;}
   if(!latest||!wantsAnimation(latest.lights)||!latest.tokens.some(t=>animationStatus.get(source(t.image))==='animated'&&relevant(t,latest.lights)))return;
   const coarse=root.matchMedia?.('(pointer: coarse)')?.matches;
-  animationTimer=setTimer(()=>{animationTimer=0;if(!latest)return;if(!root.document?.hidden)dispatch(latest);armAnimation();},coarse?150:90);
+  animationTimer=setTimer(()=>{animationTimer=0;if(!latest)return;if(!root.document?.hidden&&!inflight&&!pending)dispatch(latest);armAnimation();},isBusy()?(coarse?420:300):(coarse?150:90));
  }
  function revokeTexture(){if(textureUrl)urlApi.revokeObjectURL(textureUrl);textureUrl=null;textureKey='';}
  function acceptTexture(data){

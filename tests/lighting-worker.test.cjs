@@ -188,3 +188,21 @@ test('worker only decodes high-resolution artwork for visible detail candidates'
  assert.deepEqual(sizes,[256,256,768]);assert.match(fetches[2],/near\.png$/);assert.equal(messages.at(-1).unchanged,true);assert.ok(messages.at(-1).detail.bitmap);
  await ctx.onmessage({data:{...job,id:3,detailView}});assert.equal(sizes.length,3);assert.equal(messages.at(-1).detail.unchanged,true);
 });
+
+test('mass planning slows only the animated shadow timer and skips ticks while the worker is occupied',()=>{
+ const prev=global.CombatAnimatedShadows;global.CombatAnimatedShadows={candidate:()=>true};
+ try{
+  const jobs=[],timers=new Map(),worker={postMessage:m=>jobs.push(m),terminate(){}};
+  let id=0,busy=true;const canvas={style:{},hidden:true,getContext:()=>({setTransform(){},clearRect(){},drawImage(){}})};
+  const client=Client.create({canvas,fallback:()=>({render(){},clear(){}}),isBusy:()=>busy,workerFactory:()=>worker,setTimer:(fn,ms)=>{timers.set(++id,{fn,ms});return id},clearTimer:id=>timers.delete(id)});
+  const send=data=>worker.onmessage({data});
+  const token={image:{src:'troops.webp',complete:true,naturalWidth:896,naturalHeight:896},rect:{left:150,top:150,width:48,height:48}};
+  const view={left:0,top:0,ratio:1,pixelWidth:400,pixelHeight:300};
+  send({type:'ready'});client.render([light({shadowStatic:false})],[token],view,'scene');send({type:'animation-status',src:'troops.webp',status:'animated'});
+  const tick=[...timers.entries()].find(([,v])=>v.ms===300||v.ms===420);assert.ok(tick);
+  timers.delete(tick[0]);tick[1].fn();assert.equal(jobs.filter(m=>m.type==='render').length,1);
+  busy=false;const later=[...timers.entries()].find(([,v])=>v.ms===300||v.ms===420);timers.delete(later[0]);later[1].fn();
+  assert.ok([...timers.values()].some(v=>v.ms===90||v.ms===150));
+  client.clear();
+ }finally{global.CombatAnimatedShadows=prev;}
+});
