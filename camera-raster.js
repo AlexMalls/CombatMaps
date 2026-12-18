@@ -4,9 +4,9 @@
 // buttons, status cards, selection outlines, lights and ground shadows remain
 // separate. During a pinch the display can scale one image instead of hundreds
 // of independently blended/masked DOM surfaces.
-function renderTokenRaster(canvas,spec,{makeCanvas=()=>document.createElement('canvas'),maxPixels=1500000,maxSide=2048}={}){
+function renderTokenRaster(canvas,spec,{makeCanvas=()=>document.createElement('canvas'),maxPixels=1500000,maxSide=2048,pixelRatio=1}={}){
  const {world,tokens,texture,dropShadow=false,damageColor='#ed3446',damageOpacity=.7}=spec;
- const ratio=Math.min(1,maxSide/Math.max(world.width,world.height),Math.sqrt(maxPixels/(world.width*world.height)));
+ const ratio=Math.min(pixelRatio,maxSide/Math.max(world.width,world.height),Math.sqrt(maxPixels/(world.width*world.height)));
  if(!(ratio>0&&Number.isFinite(ratio)))return false;
  canvas.width=Math.max(1,Math.ceil(world.width*ratio));canvas.height=Math.max(1,Math.ceil(world.height*ratio));
  const out=canvas.getContext('2d'),sprite=makeCanvas(),mask=makeCanvas(),s=sprite.getContext('2d'),m=mask.getContext('2d');

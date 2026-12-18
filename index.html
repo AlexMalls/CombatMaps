@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=pinch6">
+  <link rel="stylesheet" href="lighting.css?v=unified7">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1963,9 +1963,9 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="camera-raster.js?v=pinch6"></script>
-  <script src="lighting-worker-client.js?v=pinch6"></script>
-  <script src="lighting.js?v=pinch6"></script>
+  <script src="camera-raster.js?v=unified7"></script>
+  <script src="lighting-worker-client.js?v=unified7"></script>
+  <script src="lighting.js?v=unified7"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js?v=motion3"></script>
   <script src="token-motion.js?v=motion3"></script>
@@ -4642,6 +4642,7 @@
       const CAMERA_WHEEL_RATE = 0.00155;
       let cameraTransformFrame = 0;
       let cameraPinchMetrics = null;
+      let cameraWheelSettleTimer = 0;
 
       function clamp(value, min, max) {
         return Math.min(max, Math.max(min, value));
@@ -4676,6 +4677,9 @@
       }
 
       function beginCameraPinch(candidate) {
+        if(cameraWheelSettleTimer)clearTimeout(cameraWheelSettleTimer);
+        cameraWheelSettleTimer=0;
+        if(cameraPinchMetrics){candidate.cameraMetrics=cameraPinchMetrics;return;}
         const rect=cameraViewport.getBoundingClientRect(),world=getWorldDimensions();
         const viewport={width:cameraViewport.clientWidth,height:cameraViewport.clientHeight};
         cameraPinchMetrics={left:rect.left,top:rect.top,world,viewport,fit:WorldGeometry.fitScale(world,viewport)};
@@ -4685,6 +4689,7 @@
       }
 
       function endCameraPinch() {
+        if(typeof cameraWheelSettleTimer!=="undefined"&&cameraWheelSettleTimer){clearTimeout(cameraWheelSettleTimer);cameraWheelSettleTimer=0;}
         if(!cameraPinchMetrics)return;
         cameraPinchMetrics=null;
         delete cameraStage.dataset.pinching;
@@ -4725,21 +4730,18 @@
         };
       }
 
-      function zoomCameraAtClient(nextZoom, clientX, clientY) {
-        const viewportPoint = cameraViewportPoint(clientX, clientY);
+      function zoomCameraAtClient(nextZoom, clientX, clientY, metrics = null) {
+        const viewportPoint = metrics?{x:clientX-metrics.left,y:clientY-metrics.top,inside:clientX>=metrics.left&&clientY>=metrics.top&&clientX<=metrics.left+metrics.viewport.width&&clientY<=metrics.top+metrics.viewport.height}:cameraViewportPoint(clientX,clientY);
         if (!viewportPoint.inside) return false;
         const oldZoom = state.cameraZoom;
-        const oldScale = getCameraScale();
+        const oldScale = metrics?metrics.fit*oldZoom:getCameraScale();
         const zoom = clamp(nextZoom, CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM);
         if (Math.abs(zoom - oldZoom) < 0.0001) return false;
 
         const worldX = (viewportPoint.x - state.cameraX) / oldScale;
         const worldY = (viewportPoint.y - state.cameraY) / oldScale;
-        setCameraTransform(
-          zoom,
-          viewportPoint.x - worldX * getCameraScale(zoom),
-          viewportPoint.y - worldY * getCameraScale(zoom)
-        );
+        const scale=metrics?metrics.fit*zoom:getCameraScale(zoom);
+        setCameraTransform(zoom,viewportPoint.x-worldX*scale,viewportPoint.y-worldY*scale,metrics);
         return true;
       }
 
@@ -7167,15 +7169,21 @@
       workspaceCard.addEventListener("wheel", event => {
         if (event.ctrlKey || state.touchMode || !isCameraGestureTarget(event.target)) return;
         if (blockProjectionSession || formationSession || lassoSession || state.isMoving || desktopCameraPan) return;
-        const viewportPoint = cameraViewportPoint(event.clientX, event.clientY);
+        const metrics=cameraPinchMetrics;
+        const viewportPoint=metrics?{inside:event.clientX>=metrics.left&&event.clientY>=metrics.top&&event.clientX<=metrics.left+metrics.viewport.width&&event.clientY<=metrics.top+metrics.viewport.height}:cameraViewportPoint(event.clientX,event.clientY);
         if (!viewportPoint.inside) return;
 
         event.preventDefault();
         let delta = event.deltaY;
         if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
-        else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= Math.max(1, cameraViewport.clientHeight);
+        else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= Math.max(1,metrics?.viewport.height??cameraViewport.clientHeight);
         const nextZoom = state.cameraZoom * Math.exp(-delta * CAMERA_WHEEL_RATE);
-        const changed = zoomCameraAtClient(nextZoom, event.clientX, event.clientY);
+        const changed = zoomCameraAtClient(nextZoom, event.clientX, event.clientY,metrics);
+        if(changed){
+          if(!cameraPinchMetrics)beginCameraPinch({});
+          if(cameraWheelSettleTimer)clearTimeout(cameraWheelSettleTimer);
+          cameraWheelSettleTimer=setTimeout(endCameraPinch,160);
+        }
 
         const now = performance.now();
         if (changed && now - lastWheelDebugAt > 140) {
@@ -7201,6 +7209,7 @@
           cameraY: state.cameraY,
           moved: false
         };
+        beginCameraPinch(desktopCameraPan);
         try { workspaceCard.setPointerCapture?.(event.pointerId); } catch {}
         closeTokenActionMenu();
         debugLog("camera", "pan pelo botão do meio iniciado", { zoom: Number(state.cameraZoom.toFixed(3)) });
@@ -7212,7 +7221,7 @@
         const dx = event.clientX - session.startX;
         const dy = event.clientY - session.startY;
         session.moved ||= Math.hypot(dx, dy) >= 2;
-        setCameraTransform(state.cameraZoom, session.cameraX + dx, session.cameraY + dy);
+        setCameraTransform(state.cameraZoom,session.cameraX+dx,session.cameraY+dy,session.cameraMetrics);
         if (event.cancelable) event.preventDefault();
       }, true);
 
@@ -7220,6 +7229,7 @@
         const session = desktopCameraPan;
         if (!session || session.pointerId !== event.pointerId) return;
         desktopCameraPan = null;
+        endCameraPinch();
         try {
           if (workspaceCard.hasPointerCapture?.(event.pointerId)) workspaceCard.releasePointerCapture(event.pointerId);
         } catch {}
@@ -7597,7 +7607,11 @@
       visibleCheckbox.addEventListener("change", () => setVisible(visibleCheckbox.checked));
       absoluteCheckbox.addEventListener("change", () => setAbsolute(absoluteCheckbox.checked));
       function handleWorkspaceResize() {
-        if(cameraPinchMetrics)cancelTouchPairGesture("viewport redimensionado");
+        if(cameraPinchMetrics){
+          cancelTouchPairGesture("viewport redimensionado");
+          endCameraPinch();
+          if(desktopCameraPan)desktopCameraPan.cameraMetrics=null;
+        }
         window.clearTimeout(workspaceResizeTimer);
         if (state.isMoving) {
           workspaceResizeTimer = window.setTimeout(handleWorkspaceResize, 100);

@@ -670,14 +670,18 @@ function editorLinkEndpoints(anchor,position,width,height,markerRadius=18){
 function create(o){
  const {dock,tool,list,palette,focalPalette,cylindricalPalette,editor,markers,background,workspace,viewport}=o;
  let textureState=null;
- const optimized=!!o.lowPower?.();
- if(optimized)workspace.dataset.optimizedLighting='true';
- const cameraRaster=optimized&&root.CombatCameraRaster?(()=>{
+ // Both platforms use the cached world renderer. Only memory/resolution
+ // budgets and the mobile image CSS differ, not the rendering architecture.
+ const lowPower=!!o.lowPower?.();
+ workspace.dataset.optimizedLighting='true';
+ workspace.dataset.lightingProfile=lowPower?'mobile':'desktop';
+ const cameraRaster=root.CombatCameraRaster?(()=>{
   const canvas=document.createElement('canvas');canvas.className='camera-token-raster';canvas.hidden=true;canvas.setAttribute('aria-hidden','true');workspace.prepend(canvas);
-  return root.CombatCameraRaster.create({canvas,onVisibility:visible=>{workspace.dataset.cameraRaster=String(visible);}});
+  const draw=lowPower?undefined:(target,spec)=>root.CombatCameraRaster.renderTokenRaster(target,spec,{maxPixels:3000000,maxSide:2560,pixelRatio:Math.min(root.devicePixelRatio||1,1.5)});
+  return root.CombatCameraRaster.create({canvas,draw,onVisibility:visible=>{workspace.dataset.cameraRaster=String(visible);}});
  })():null;
- const fallback=()=>createShadowRenderer(o.shadowCanvas,schedule,{cacheBytes:optimized?6*1024*1024:16*1024*1024,reuseParallel:optimized,normalBlend:optimized});
- const shadowRenderer=o.shadowCanvas?(optimized&&root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,fallback,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
+ const fallback=()=>createShadowRenderer(o.shadowCanvas,schedule,{cacheBytes:lowPower?6*1024*1024:16*1024*1024,reuseParallel:true,normalBlend:true});
+ const shadowRenderer=o.shadowCanvas?(root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,fallback,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  const rectangleControls=by('light-rectangle-controls'),rectangleWidth=by('light-rectangle-width'),rectangleWidthNumber=by('light-rectangle-width-number'),rectangleHeight=by('light-rectangle-height'),rectangleHeightNumber=by('light-rectangle-height-number'),radiusControls=by('light-radius-controls'),apertureControls=by('light-aperture-controls'),distanceControls=by('light-distance-controls'),shadowDynamicControls=by('light-shadow-dynamic-controls');
  const shadowEnabled=by('light-shadow-enabled'),shadowHeight=by('light-shadow-height'),shadowHeightNumber=by('light-shadow-height-number'),shadowDynamic=by('light-shadow-dynamic'),shadowDefinition=by('light-shadow-definition'),shadowDefinitionNumber=by('light-shadow-definition-number');
@@ -916,7 +920,7 @@ function create(o){
   if(shadowRenderer)workspace.dataset.dynamicShadows=String(shadowLights.length>0);
   if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();cameraRaster?.request(null);return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera(),world=o.world();
-  const texture=optimized&&textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
+  const texture=textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
   const tokenLightKey=texture?'texture:'+texture.url:lightingKey;
   const all=o.tokens(),updates=[],shadowTokens=[];let moving=false,movingCount=0;
   for(const token of all){if(!token.isConnected||token.dataset.dead==='true'){tokenRenderCache.delete(token);updates.push([token,null]);continue;}
@@ -937,14 +941,16 @@ function create(o){
   const interactive=moving||drag||aimDrag||softDrag,pairs=shadowTokens.length*shadowLights.length,coarse=o.lowPower?.()??false;
   // Keep the normal raster density stable when just a few tokens move;
   // this lets the first/last frame reuse cached stationary cast stamps.
-  const compatibility=coarse&&shadowRenderer?.mode?.()==='compatibility';
-  const baseQuality=coarse?(compatibility?.47:.62):1,work=(drag||aimDrag||softDrag)?pairs:movingCount*shadowLights.length;
+  const compatibility=shadowRenderer?.mode?.()==='compatibility';
+  const baseQuality=coarse?(compatibility?.47:.62):(compatibility?.78:1),work=(drag||aimDrag||softDrag)?pairs:movingCount*shadowLights.length;
   const budget=coarse?35:90,quality=interactive&&work>budget?clamp(baseQuality*Math.sqrt(budget/work),.38,baseQuality):baseQuality;
   // High-DPI tablet screens need fewer raster pixels, not less map detail.
   const dpr=Math.min(root.devicePixelRatio||1,coarse?1:2);
   const beforeRender=root.performance?.now?.()??0;
-  const view=optimized?shadowWorldViewport(world,quality,compatibility?600000:900000):shadowViewport(world,bounds,camera,scale,dpr,quality);
-  shadowRenderer?.render(shadowLights,shadowTokens,view,lightingKey,{cacheCasts:!(drag||aimDrag||softDrag),...(optimized?{texture:{key:JSON.stringify([lightingKey,world.width,world.height]),lights:activeLights,world}}:{})});
+  const maxShadowPixels=coarse?(compatibility?600000:900000):(compatibility||interactive&&work>budget?1500000:3000000);
+  const view=shadowWorldViewport(world,quality*dpr,maxShadowPixels,coarse?1536:2560);
+  const textureSpec={key:JSON.stringify([lightingKey,world.width,world.height]),lights:activeLights,world,maxPixels:coarse?600000:2000000,maxSide:coarse?1200:2048};
+  shadowRenderer?.render(shadowLights,shadowTokens,view,lightingKey,{cacheCasts:!(drag||aimDrag||softDrag),texture:textureSpec});
   const cost=(root.performance?.now?.()??beforeRender)-beforeRender;
   // Animation itself stays on the compositor. Lighting has its own adaptive
   // budget and catches up to the exact full-quality destination when idle.
@@ -959,7 +965,6 @@ function create(o){
  // screen-space editing handles aligned, but never scan tokens or queue a
  // lighting frame just because the map has been panned or magnified.
  function cameraChanged(){
-  if(!optimized){schedule();return;}
   if(dock.dataset.open==='true'&&canEdit()){renderMarkers(lights());renderAim();}
   if(!editor.hidden)positionEditor();
  }

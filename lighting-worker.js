@@ -1,7 +1,7 @@
 /* Background renderer: no DOM, no project writes. A failed capability or image
    request returns an error so the page can use its existing compatible engine. */
 'use strict';
-importScripts('lighting.js?v=pinch6');
+importScripts('lighting.js?v=unified7');
 const L=self.CombatLighting;
 let renderer,shadowCanvas,textureKey='',busy=false;
 const images=new Map(),MAX_IMAGES=36;
@@ -31,7 +31,7 @@ self.onmessage=async({data:job})=>{
  if(job.type!=='render'||!renderer||busy)return;busy=true;
  try{
   if(job.texture&&job.epoch+':'+job.texture.key!==textureKey){
-   const field=makeCanvas();const size=L.renderLightTexture(field,job.texture.lights,job.texture.world,{makeCanvas});
+   const field=makeCanvas();const size=L.renderLightTexture(field,job.texture.lights,job.texture.world,{makeCanvas,maxPixels:job.texture.maxPixels??600000,maxSide:job.texture.maxSide??1200});
    if(size&&typeof field.convertToBlob==='function'){
     const blob=await field.convertToBlob({type:'image/png'});textureKey=job.epoch+':'+job.texture.key;
     self.postMessage({type:'texture',epoch:job.epoch,key:job.texture.key,blob,...size});

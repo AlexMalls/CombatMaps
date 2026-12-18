@@ -28,3 +28,27 @@ test('pinch moves only the cached camera transform and restores grid strokes on 
  assert.equal(writes.length,0);assert.match(c.cameraStage.style.transform,/translate3d/);
  c.cameraPinchMetrics=null;c.renderCameraTransform();assert.deepEqual(writes,[['--grid-stroke','1px']]);
 });
+test('desktop cached scroll zoom remains anchored without additional layout reads',()=>{
+ const c=cameraContext(),viewport={width:844,height:390};
+ c.zoomCameraAtClient(1.5,400,195);const anchor=c.clientToWorkspaceLayer(400,195);
+ const metrics={left:0,top:0,world,viewport,fit:geometry.fitScale(world,viewport)};
+ c.getCameraScale=()=>{throw Error('unexpected scale read')};
+ c.cameraViewportPoint=()=>{throw Error('unexpected viewport read')};
+ c.clampCameraPosition=()=>{throw Error('unexpected clamping layout read')};
+ for(let i=0;i<30;i++)assert.equal(c.zoomCameraAtClient(1.51+i/20,400,195,metrics),true);
+ const scale=metrics.fit*c.state.cameraZoom;
+ assert.ok(Math.abs((400-c.state.cameraX)/scale-anchor.x)<1e-8);
+ assert.ok(Math.abs((195-c.state.cameraY)/scale-anchor.y)<1e-8);
+});
+test('wheel and middle-button pan reuse the camera artwork until the gesture settles',()=>{
+ const listeners=new Map(),timers=new Map(),events=[];let next=0;
+ const c=vm.createContext({state:{touchMode:false,isMoving:false,cameraZoom:1,cameraX:0,cameraY:0},cameraPinchMetrics:null,cameraWheelSettleTimer:0,workspaceCard:{addEventListener:(t,fn)=>{(listeners.get(t)||listeners.set(t,[]).get(t)).push(fn)},setPointerCapture(){},hasPointerCapture:()=>false},isCameraGestureTarget:()=>true,blockProjectionSession:null,formationSession:null,lassoSession:null,cameraViewport:{clientHeight:100},cameraViewportPoint:()=>({inside:true}),WheelEvent:{DOM_DELTA_LINE:1,DOM_DELTA_PAGE:2},CAMERA_WHEEL_RATE:.00155,performance:{now:()=>200},debugLog(){},closeTokenActionMenu(){},zoomCameraAtClient:()=>true,setCameraTransform(...a){events.push(['transform',...a])},setTimeout:fn=>{timers.set(++next,fn);return next},clearTimeout:id=>timers.delete(id),beginCameraPinch(candidate){c.cameraPinchMetrics={left:0,top:0,viewport:{width:100,height:100}};candidate.cameraMetrics=c.cameraPinchMetrics;events.push(['start']);},endCameraPinch(){c.cameraPinchMetrics=null;events.push(['stop']);}});
+ const start=script.indexOf('      let desktopCameraPan = null;'),end=script.indexOf('      function finishDesktopCameraPan(',start);
+ assert.ok(start>=0&&end>start);vm.runInContext(script.slice(start,end),c);
+ vm.runInContext(source('finishDesktopCameraPan'),c);
+ const fire=(type,patch={})=>{const e={pointerType:'mouse',pointerId:1,button:1,clientX:10,clientY:10,deltaMode:0,deltaY:-10,cancelable:true,preventDefault(){},...patch};for(const fn of listeners.get(type)||[])fn(e);};
+ fire('wheel');fire('wheel');assert.equal(events.filter(x=>x[0]==='start').length,1);assert.equal(timers.size,1);
+ const wheelTimer=[...timers.values()][0];timers.clear();wheelTimer();assert.equal(events.at(-1)[0],'stop');
+ fire('pointerdown');fire('pointermove',{clientX:30});assert.equal(events.at(-1)[0],'transform');assert.ok(events.at(-1)[4]);
+ c.finishDesktopCameraPan({pointerId:1,preventDefault(){}},false);assert.equal(events.at(-1)[0],'stop');
+});

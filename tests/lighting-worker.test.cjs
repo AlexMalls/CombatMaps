@@ -88,12 +88,19 @@ test('world-space shadow raster covers the complete scene at bounded mobile memo
  assert.equal(L.shadowWorldViewport({width:0,height:1080}),null);
 });
 
-test('only mobile camera edits bypass the full lighting scheduler, retaining editor handles',()=>{
+test('both desktop and mobile camera edits bypass the full lighting scheduler, retaining editor handles',()=>{
  const src=fs.readFileSync(require.resolve('../lighting.js'),'utf8'),start=src.indexOf(' function cameraChanged(){'),end=src.indexOf('\n function refresh()',start);
  const calls=[],ctx=vm.createContext({optimized:true,dock:{dataset:{open:'false'}},editor:{hidden:true},canEdit:()=>true,lights:()=>[],schedule:()=>calls.push('render'),renderMarkers:()=>calls.push('markers'),renderAim:()=>calls.push('aim'),positionEditor:()=>calls.push('editor')});
  vm.runInContext(src.slice(start,end),ctx);
  for(let i=0;i<100;i++)ctx.cameraChanged();
  assert.deepEqual(calls,[]);
  ctx.dock.dataset.open='true';ctx.editor.hidden=false;ctx.cameraChanged();assert.deepEqual(calls,['markers','aim','editor']);
- ctx.optimized=false;ctx.cameraChanged();assert.equal(calls.at(-1),'render');
+ ctx.optimized=false;ctx.cameraChanged();assert.deepEqual(calls,['markers','aim','editor','markers','aim','editor']);
+});
+
+test('desktop resolution is higher than mobile while staying world-space and bounded',()=>{
+ const world={width:1920,height:1080},mobile=L.shadowWorldViewport(world,.62,900000,1536),desktop=L.shadowWorldViewport(world,1,3000000,2560);
+ assert.equal(desktop.left,0);assert.equal(desktop.top,0);assert.equal(desktop.pixelWidth,1920);assert.equal(desktop.pixelHeight,1080);assert.ok(desktop.pixelWidth>mobile.pixelWidth);
+ const huge=L.shadowWorldViewport({width:16000,height:10000},2,3000000,2560);assert.ok(huge.pixelWidth<=2560&&huge.pixelWidth*huge.pixelHeight<3005000);
+ const mobileTexture=L.lightTextureSize(world,600000,1200),desktopTexture=L.lightTextureSize(world,2000000,2048);assert.ok(desktopTexture.width>mobileTexture.width&&desktopTexture.width*desktopTexture.height<=2005000);
 });

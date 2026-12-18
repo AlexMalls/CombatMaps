@@ -2,7 +2,7 @@
 'use strict';
 // One running frame + one replaceable pending frame. A slow worker never
 // builds a backlog; input and the token compositor remain independently live.
-function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=pinch6'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
+function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=unified7'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
  let worker=null,ready=false,failed=false,inflight=null,pending=null,latest=null,signature='',epoch=0,nextId=0,timeout=0,context=null,local=null,textureUrl=null,textureKey='',fallbackTexturePending='',fallbackTimer=0;
  function revokeTexture(){if(textureUrl)urlApi.revokeObjectURL(textureUrl);textureUrl=null;textureKey='';}
  function acceptTexture(data){
@@ -26,7 +26,7 @@ function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=
     fallbackTimer=0;
     if(requestedEpoch!==epoch||latest?.options.texture?.key!==spec.key){fallbackTexturePending='';if(latest)fallbackDraw(latest);return;}
     try{
-     const field=document.createElement('canvas'),size=root.CombatLighting.renderLightTexture(field,spec.lights,spec.world,{maxPixels:320000,maxSide:850});
+     const field=document.createElement('canvas'),size=root.CombatLighting.renderLightTexture(field,spec.lights,spec.world,{maxPixels:Math.min(spec.maxPixels??600000, spec.maxPixels>600000?1200000:320000),maxSide:spec.maxSide>1200?1536:850});
      if(!size||!field.toBlob){fallbackTexturePending='';return;}
      field.toBlob(blob=>{fallbackTexturePending='';if(blob&&requestedEpoch===epoch&&latest?.options.texture?.key===spec.key)acceptTexture({epoch:requestedEpoch,key:spec.key,blob,...size});field.width=field.height=1;},'image/png');
     }catch{fallbackTexturePending='';}
