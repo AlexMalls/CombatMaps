@@ -144,3 +144,23 @@ test('mobile parallel projection atlas reuses one silhouette for many moving uni
   assert.equal(r.stats().templateBuilds,2);assert.ok(px(168,145)[0]<100);
  }finally{global.document=previousDocument;}
 });
+
+test('a stationary full-map shadow bitmap is reused until a token or light actually changes, including offscreen areas',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule;
+ const makeCanvas=()=>{const c=createCanvas(32,32);c.style={};return c;};
+ const c=makeCanvas(),ctx=c.getContext('2d'),draw=ctx.drawImage.bind(ctx);let draws=0;
+ ctx.drawImage=(...args)=>{draws++;return draw(...args);};
+ const r=Lighting.createShadowRenderer(c,()=>{},{makeCanvas,reuseParallel:true});
+ const art=createCanvas(40,40);art.getContext('2d').fillRect(8,8,24,24);
+ const image=await loadImage(art.toBuffer('image/png'));
+ const token={image,rect:{left:500,top:120,width:40,height:40},moving:false};
+ const world={width:960,height:480},view=Lighting.shadowWorldViewport(world,1);
+ const spec={id:'a',type:'cylindrical',x:480,y:240,width:20,height:10,direction:0,softness:0,color:'#ffffff',intensity:100,enabled:true,shadowHeight:0,shadowDefinition:100};
+ const lights=Lighting.prepare([spec],48),px=(x,y)=>ctx.getImageData(x,y,1,1).data;
+ r.render(lights,[token],view,'static');assert.ok(px(565,151)[0]<100);const first=draws;assert.ok(first>0);
+ for(let i=0;i<60;i++)r.render(lights,[token],view,'static');
+ assert.equal(draws,first);assert.ok(px(565,151)[0]<100);
+ token.rect={...token.rect,top:200};
+ r.render(lights,[token],view,'static');assert.ok(draws>first);assert.equal(px(565,151)[0],255);assert.ok(px(565,231)[0]<100);
+ const after=draws;r.render(Lighting.prepare([{...spec,direction:180}],48),[token],view,'rotation');assert.ok(draws>after);assert.equal(px(565,231)[0],255);assert.ok(px(460,231)[0]<100);
+});

@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=worker4">
+  <link rel="stylesheet" href="lighting.css?v=worldcache5">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1963,8 +1963,8 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="lighting-worker-client.js?v=worker4"></script>
-  <script src="lighting.js?v=worker4"></script>
+  <script src="lighting-worker-client.js?v=worldcache5"></script>
+  <script src="lighting.js?v=worldcache5"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js?v=motion3"></script>
   <script src="token-motion.js?v=motion3"></script>
@@ -4656,7 +4656,7 @@
         cameraTransformFrame = 0;
         grid.style.setProperty("--grid-stroke", `${1 / getCameraScale()}px`);
         cameraStage.style.transform = `translate(${state.cameraX}px, ${state.cameraY}px) scale(${getCameraScale()})`;
-        if(typeof lightingController!=="undefined")lightingController?.schedule();
+        if(typeof lightingController!=="undefined")lightingController?.cameraChanged();
         scheduleTokenStatusPositions();
         renderMovementGuides();
       }
@@ -5052,7 +5052,7 @@
 
         // Só libera a pintura depois de left/top/width/height e da escala nativa estarem definidos.
         token.dataset.positioned = "true";
-        if(typeof lightingController!=="undefined")lightingController?.schedule();
+        if(changed&&typeof lightingController!=="undefined")lightingController?.schedule();
       }
 
       function sortTokensLeftToRight(tokenList) {

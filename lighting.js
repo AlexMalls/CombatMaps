@@ -192,6 +192,15 @@ function shadowViewport(world,bounds,camera,scale,pixelRatio=1,quality=1){
  const ratio=Math.min(2,Math.max(.1,scale*pixelRatio)*quality,2048/Math.max(width,height),Math.sqrt(3000000/(width*height)));
  return {left,top,width,height,ratio,pixelWidth:Math.ceil(width*ratio),pixelHeight:Math.ceil(height*ratio)};
 }
+// Mobile shadows are stored in world coordinates, not in camera coordinates.
+ // A camera pan/pinch can therefore reuse the SAME raster, including the
+ // previously offscreen area, without invalidating casts or token blockers.
+function shadowWorldViewport(world,quality=.62,maxPixels=900000,maxSide=1536){
+ const width=world.width,height=world.height;
+ if(!Number.isFinite(width)||!Number.isFinite(height)||!(width>0&&height>0&&quality>0))return null;
+ const ratio=Math.min(quality,maxSide/Math.max(width,height),Math.sqrt(maxPixels/(width*height)));
+ return {left:0,top:0,width,height,ratio,pixelWidth:Math.max(1,Math.ceil(width*ratio)),pixelHeight:Math.max(1,Math.ceil(height*ratio))};
+}
 function containedImageRect(rect,image){
  const fit=Math.min(rect.width/image.naturalWidth,rect.height/image.naturalHeight),width=image.naturalWidth*fit,height=image.naturalHeight*fit;
  return {left:rect.left+(rect.width-width)/2,top:rect.top+(rect.height-height)/2,width,height};
@@ -887,7 +896,8 @@ function create(o){
   // High-DPI tablet screens need fewer raster pixels, not less map detail.
   const dpr=Math.min(root.devicePixelRatio||1,coarse?1:2);
   const beforeRender=root.performance?.now?.()??0;
-  shadowRenderer?.render(shadowLights,shadowTokens,shadowViewport(world,bounds,camera,scale,dpr,quality),lightingKey,{cacheCasts:!(drag||aimDrag||softDrag),...(optimized?{texture:{key:JSON.stringify([lightingKey,world.width,world.height]),lights:activeLights,world}}:{})});
+  const view=optimized?shadowWorldViewport(world,quality,compatibility?600000:900000):shadowViewport(world,bounds,camera,scale,dpr,quality);
+  shadowRenderer?.render(shadowLights,shadowTokens,view,lightingKey,{cacheCasts:!(drag||aimDrag||softDrag),...(optimized?{texture:{key:JSON.stringify([lightingKey,world.width,world.height]),lights:activeLights,world}}:{})});
   const cost=(root.performance?.now?.()??beforeRender)-beforeRender;
   // Animation itself stays on the compositor. Lighting has its own adaptive
   // budget and catches up to the exact full-quality destination when idle.
@@ -897,6 +907,14 @@ function create(o){
  let motionInterval=33;
  function schedule(){if(frame&&!motionFrame)return;if(frame)cancelAnimationFrame(frame);motionFrame=false;frame=requestAnimationFrame(render);}
  function scheduleMotion(){if(!frame){motionFrame=true;frame=requestAnimationFrame(time=>{frame=0;motionFrame=false;if(time-lastMotion<motionInterval){scheduleMotion();return;}lastMotion=time;render(time);});}}
+ // Camera-only changes are composited with the existing world raster. Keep
+ // screen-space editing handles aligned, but never scan tokens or queue a
+ // lighting frame just because the map has been panned or magnified.
+ function cameraChanged(){
+  if(!optimized){schedule();return;}
+  if(dock.dataset.open==='true'&&canEdit()){renderMarkers(lights());renderAim();}
+  if(!editor.hidden)positionEditor();
+ }
  function refresh(){const l=current();if(l&&!editor.hidden&&!editor.contains(document.activeElement))refreshEditor();schedule();}
  tool.addEventListener('click',()=>{if(canEdit())dockSwitch.request('lights',!dockSwitch.requested('lights'));});
  for(const [button,type] of [[palette,'radial'],[focalPalette,'focal'],[cylindricalPalette,'cylindrical']]){
@@ -922,7 +940,7 @@ function create(o){
  by('light-remove').addEventListener('click',()=>{if(!canEdit()||!current())return;const scene=getScene();scene.lights=scene.lights.filter(l=>l.id!==selected);editorPositions.delete(editorPositionKey());closeEditor();schedule();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&canEdit()&&(selected||dockSwitch.requested('lights'))){if(selected){closeEditor();markerKey=listKey='';schedule();}else dockSwitch.request('lights',false);e.preventDefault();e.stopImmediatePropagation();}},true);
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
- return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
+ return {schedule,cameraChanged,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

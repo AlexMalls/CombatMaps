@@ -63,3 +63,37 @@ test('actual worker script renders a texture and transferable shadow frame from 
  job.id=2;job.tokens[0].rect.left=180;job.tokens[0].moving=true;await ctx.onmessage({data:job});
  assert.equal(messages[3].type,'frame');assert.equal(fetches,1);
 });
+
+test('stationary world cache creates one worker frame across camera moves, then invalidates on real scene changes',()=>{
+ const h=harness(),world={width:1920,height:1080};
+ h.send({type:'ready'});
+ const image={complete:true,src:'https://example.test/asset.png',naturalWidth:40,naturalHeight:40},token={image,rect:{left:240,top:120,width:40,height:40},moving:false};
+ const lights=L.prepare([light()],48);
+ const render=(key='scene')=>h.r.render(lights,[token],L.shadowWorldViewport(world),key,{cacheCasts:true});
+ render();assert.equal(h.messages.length,1);h.frame(h.messages[0]);
+ // 120 idle or camera-driven render requests must not enqueue anything.
+ for(let i=0;i<120;i++)render();
+ assert.equal(h.messages.length,1);assert.equal(h.draws.length,1);
+ token.rect={...token.rect,left:480};render();assert.equal(h.messages.length,2);h.frame(h.messages[1]);
+ render('changed-light');assert.equal(h.messages.length,3);h.frame(h.messages[2]);
+ token.image={...image,src:'https://example.test/other.png'};render('changed-light');assert.equal(h.messages.length,4);
+});
+
+test('world-space shadow raster covers the complete scene at bounded mobile memory cost',()=>{
+ const view=L.shadowWorldViewport({width:1920,height:1080});assert.equal(view.left,0);assert.equal(view.top,0);assert.equal(view.width,1920);assert.equal(view.height,1080);
+ for(const [width,height] of [[1920,1080],[768,1024],[16384,16384],[32768,1024]]){
+  const v=L.shadowWorldViewport({width,height});assert.ok(v.pixelWidth<=1536&&v.pixelHeight<=1536);assert.ok(v.pixelWidth*v.pixelHeight<=903072);
+  assert.ok(v.pixelWidth/v.ratio>=width&&v.pixelHeight/v.ratio>=height);
+ }
+ assert.equal(L.shadowWorldViewport({width:0,height:1080}),null);
+});
+
+test('only mobile camera edits bypass the full lighting scheduler, retaining editor handles',()=>{
+ const src=fs.readFileSync(require.resolve('../lighting.js'),'utf8'),start=src.indexOf(' function cameraChanged(){'),end=src.indexOf('\n function refresh()',start);
+ const calls=[],ctx=vm.createContext({optimized:true,dock:{dataset:{open:'false'}},editor:{hidden:true},canEdit:()=>true,lights:()=>[],schedule:()=>calls.push('render'),renderMarkers:()=>calls.push('markers'),renderAim:()=>calls.push('aim'),positionEditor:()=>calls.push('editor')});
+ vm.runInContext(src.slice(start,end),ctx);
+ for(let i=0;i<100;i++)ctx.cameraChanged();
+ assert.deepEqual(calls,[]);
+ ctx.dock.dataset.open='true';ctx.editor.hidden=false;ctx.cameraChanged();assert.deepEqual(calls,['markers','aim','editor']);
+ ctx.optimized=false;ctx.cameraChanged();assert.equal(calls.at(-1),'render');
+});
