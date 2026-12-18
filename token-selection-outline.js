@@ -116,7 +116,7 @@
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'"><path d="'+path+'" fill="none" stroke="#073d3d" stroke-opacity=".72" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/><path d="'+path+'" fill="none" stroke="#cfffe8" stroke-opacity=".78" stroke-width="1.4" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>';
   return 'url("data:image/svg+xml,'+encodeURIComponent(svg)+'")';
  }
- function create({makeCanvas=()=>document.createElement('canvas'),loadImage=src=>new Promise((resolve,reject)=>{const image=new Image();image.crossOrigin='anonymous';image.onload=()=>resolve(image);image.onerror=reject;image.src=src;}),schedule=fn=>setTimeout(fn,0),maxAssets=96}={}){
+ function create({makeCanvas=()=>document.createElement('canvas'),loadImage=src=>new Promise((resolve,reject)=>{const image=new Image();image.crossOrigin='anonymous';image.onload=()=>resolve(image);image.onerror=reject;image.src=src;}),schedule=fn=>setTimeout(fn,0),maxAssets=96,isEnabled=()=>true}={}){
   const cache=new Map(),applied=new WeakMap(),queue=[];let queued=false;
   const srcOf=image=>image?.src||'';
   function read(image){
@@ -141,7 +141,7 @@
    });cache.set(src,entry);return entry.promise;
   }
   function update(token){
-   if(token.dataset.selected!=='true')return;
+   if(!isEnabled()||token.dataset.selected!=='true')return;
    const image=token.querySelector('.token__image'),src=srcOf(image),prior=applied.get(token);
    if(prior?.src===src)return;
    delete token.dataset.selectionOutline;

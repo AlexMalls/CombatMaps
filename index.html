@@ -830,7 +830,7 @@
     }
     /* A shared, precomputed exterior path replaces the box only when ready.
        The original box stays as a fallback for inaccessible/empty artwork. */
-    [data-type="token"][data-selected="true"][data-selection-outline="true"]::after {
+    html:not([data-token-selection-style="square"]) [data-type="token"][data-selected="true"][data-selection-outline="true"]::after {
       inset: auto;
       left: 50%; top: 50%;
       width: var(--token-outline-width);
@@ -1659,6 +1659,13 @@
       <button id="fullscreen-toggle" type="button" aria-pressed="false">Tela cheia</button>
       <p id="fullscreen-help" class="app-settings__history-note">No celular ou tablet, um toque rápido com 5 dedos alterna a tela cheia.</p>
       <fieldset class="app-settings__control"><legend>Barra de comando</legend><div class="command-bar-position"><label><input type="radio" name="command-position" value="side"> Lateral</label><label><input type="radio" name="command-position" value="top" checked> Superior</label></div></fieldset>
+      <fieldset class="app-settings__control">
+        <legend>Seleção de tokens</legend>
+        <div class="command-bar-position">
+          <label><input type="radio" name="token-selection-style" value="outline" checked> Contorno</label>
+          <label><input type="radio" name="token-selection-style" value="square"> Quadrada</label>
+        </div>
+      </fieldset>
       <label class="ui-check" for="debug-enabled" data-master-only>
         <span>Debug</span>
         <input id="debug-enabled" type="checkbox" checked>
@@ -1980,7 +1987,7 @@
 
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
-  <script src="browser-preferences.js"></script>
+  <script src="browser-preferences.js?v=selection-style1"></script>
   <script src="camera-raster.js?v=stablecast12"></script>
   <script src="animated-shadow.js?v=stablecast12"></script>
   <script src="lighting-worker-client.js?v=stablecast12"></script>
@@ -1988,7 +1995,7 @@
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js?v=motion3"></script>
   <script src="token-motion.js?v=motion3"></script>
-  <script src="token-selection-outline.js?v=outline2"></script>
+  <script src="token-selection-outline.js?v=outline3"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
 (function(root){
@@ -2156,7 +2163,9 @@
       const cameraViewport = document.getElementById("camera-viewport");
       const cameraStage = document.getElementById("camera-stage");
       const workspaceLayers = document.getElementById("workspace-layers");
-      const selectionOutline = window.TokenSelectionOutline.create();
+      const selectionOutline = window.TokenSelectionOutline.create({
+        isEnabled: () => document.documentElement.dataset.tokenSelectionStyle !== "square"
+      });
       workspaceLayers.addEventListener("load", event => {
         if (event.target.matches?.(".token__image")) {
           const token = event.target.closest('[data-type="token"]');
@@ -2652,6 +2661,10 @@
       }
       const automaticTouchMode = isAutomaticTouchDevice();
       let browserPreferences = BrowserPreferences.read();
+      setTokenSelectionStyle(browserPreferences.selectionStyle, false);
+      document.querySelectorAll('[name="token-selection-style"]').forEach(input => input.addEventListener("change", () => {
+        if (input.checked) setTokenSelectionStyle(input.value);
+      }));
       const state = {
         open: false,
         appSettingsOpen: false,
@@ -7507,6 +7520,18 @@
         format: value => ({ input: String(Math.round(value)), aria: `${Math.round(value)} px` }),
         apply: applyWorkspaceLayout
       });
+
+      function setTokenSelectionStyle(value, persist = true) {
+        const style = value === "square" ? "square" : "outline";
+        document.documentElement.dataset.tokenSelectionStyle = style;
+        document.querySelectorAll('[name="token-selection-style"]').forEach(input => input.checked = input.value === style);
+        if (persist) browserPreferences = BrowserPreferences.save({ ...browserPreferences, selectionStyle: style });
+        // Restore outlines for the current selection without changing its
+        // order, movement destinations or state in Firebase.
+        if (style === "outline") tokens.forEach(token => {
+          if (token.dataset.selected === "true") selectionOutline.update(token);
+        });
+      }
 
       function setVisible(visible) {
         state.visible = Boolean(visible);

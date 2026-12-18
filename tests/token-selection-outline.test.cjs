@@ -43,3 +43,21 @@ test('external contour uses rounded Bézier corners instead of pixel stair-steps
  assert.ok(o.points.length<30,'minor pixel-level dents should not survive the smoothed envelope');
  assert.ok(inside(o.points,112,84));
 });
+
+test('square selection bypasses outline generation and can switch back without changing the selected tokens',async()=>{
+ let enabled=false,reads=0;const queue=[];
+ const controller=O.create({isEnabled:()=>enabled,schedule:fn=>queue.push(fn),makeCanvas:()=>{const c={width:0,height:0};c.getContext=()=>({drawImage(){reads++},getImageData(){return {data:rgba(c.width,c.height,(x,y)=>x>20&&x<c.width-20&&y>20&&y<c.height-20)}}});return c;}});
+ const image={src:'token.webp',naturalWidth:100,naturalHeight:80,complete:true},token={dataset:{selected:'true'},querySelector:()=>image,style:{setProperty(){}}};
+ controller.update(token);assert.equal(queue.length,0);assert.equal(reads,0);
+ enabled=true;controller.update(token);assert.equal(queue.length,1);queue.shift()();await Promise.resolve();assert.equal(token.dataset.selectionOutline,'true');
+ enabled=false;controller.update(token);enabled=true;controller.update(token);assert.equal(queue.length,0);assert.equal(reads,1);assert.equal(token.dataset.selected,'true');
+});
+test('configuration changes the visible selection style immediately and preserves the current selection',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),html=fs.readFileSync(require('node:path').join(__dirname,'../index.html'),'utf8'),start=html.indexOf('      function setTokenSelectionStyle(');
+ const inputs=[{value:'outline'},{value:'square'}],a={dataset:{selected:'true'}},b={dataset:{selected:'false'}},updated=[],saved=[],document={documentElement:{dataset:{}},querySelectorAll:()=>inputs};
+ const c=vm.createContext({document,browserPreferences:{opacity:31},BrowserPreferences:{save:value=>{saved.push(value);return value}},selectionOutline:{update:t=>updated.push(t)},tokens:[a,b]});
+ vm.runInContext(html.slice(start,html.indexOf('\n      }',start)+8),c);
+ c.setTokenSelectionStyle('square',false);assert.equal(document.documentElement.dataset.tokenSelectionStyle,'square');assert.equal(inputs[1].checked,true);assert.equal(saved.length,0);assert.equal(updated.length,0);
+ c.setTokenSelectionStyle('outline');assert.equal(document.documentElement.dataset.tokenSelectionStyle,'outline');assert.equal(inputs[0].checked,true);assert.deepEqual(updated,[a]);assert.equal(saved[0].selectionStyle,'outline');assert.equal(saved[0].opacity,31);assert.equal(a.dataset.selected,'true');assert.equal(b.dataset.selected,'false');
+ assert.match(html,/html:not\(\[data-token-selection-style="square"\]\) \[data-type="token"\]\[data-selected="true"\]\[data-selection-outline="true"\]::after/);
+});
