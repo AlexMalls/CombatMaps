@@ -2,7 +2,7 @@
 'use strict';
 // One running frame + one replaceable pending frame. A slow worker never
 // builds a backlog; input and the token compositor remain independently live.
-function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=unified7'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
+function create({canvas,fallback,onTexture=()=>{},onStatus=()=>{},workerFactory=()=>new Worker('lighting-worker.js?v=shadowintensity8'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
  let worker=null,ready=false,failed=false,inflight=null,pending=null,latest=null,signature='',epoch=0,nextId=0,timeout=0,context=null,local=null,textureUrl=null,textureKey='',fallbackTexturePending='',fallbackTimer=0;
  function revokeTexture(){if(textureUrl)urlApi.revokeObjectURL(textureUrl);textureUrl=null;textureKey='';}
  function acceptTexture(data){

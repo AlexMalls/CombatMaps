@@ -437,3 +437,43 @@ test('cylindrical source dimensions, direction and shadow settings persist along
  const next=structuredClone(base);next.scenes[0].lights[1].width=17;
  assert.equal(Realtime.merge(base,base,next).scenes[0].lights.find(x=>x.id==='c').width,17);
 });
+
+test('radial, focal and cylindrical lights have independent light and shadow intensities, including zero',()=>{
+ for(const [factory,rect] of [[light,{left:185,top:80,width:40,height:40}],[focal,{left:185,top:80,width:40,height:40}],[cylindrical,{left:260,top:220,width:40,height:40}]]){
+  const p=patch=>Lighting.prepare([factory({dynamicDistance:false,intensity:20,shadowIntensity:100,...patch})],48)[0];
+  const dim=p({}),bright=p({intensity:90}),onlyShadow=p({intensity:0}),gentleShadow=p({shadowIntensity:25}),noShadow=p({shadowIntensity:0});
+  const cast=l=>Lighting.shadowProjection(l,rect);
+  assert.equal(cast(dim).opacity,Lighting.MAX_SHADOW_OPACITY);
+  assert.deepEqual(cast(dim),cast(bright));assert.deepEqual(cast(dim),cast(onlyShadow));
+  assert.equal(cast(gentleShadow).opacity,Lighting.MAX_SHADOW_OPACITY*.25);
+  assert.equal(cast(noShadow),null);
+  const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+  assert.ok(Lighting.sample([bright],x,y).brightness>Lighting.sample([dim],x,y).brightness);
+  assert.deepEqual(Lighting.sample([dim],x,y),Lighting.sample([gentleShadow],x,y));
+  assert.deepEqual(Lighting.tokenLightLayers([dim],rect),Lighting.tokenLightLayers([gentleShadow],rect));
+  assert.equal(Lighting.sample([onlyShadow],x,y),null);assert.deepEqual(Lighting.tokenLightLayers([onlyShadow],rect),[]);
+  assert.deepEqual(Lighting.prepare([factory({intensity:0,shadowIntensity:100,shadowEnabled:false})],48),[]);
+  assert.deepEqual(Lighting.prepare([factory({enabled:false,intensity:0,shadowIntensity:100})],48),[]);
+ }
+});
+test('the light and shadow cache keys invalidate independently',()=>{
+ const keys=patch=>Lighting.effectRenderKeys('s',48,Lighting.prepare([light({intensity:20,shadowIntensity:80,...patch})],48));
+ const original=keys({}),moreLight=keys({intensity:90}),moreShadow=keys({shadowIntensity:100}),onlyShadow=keys({intensity:0});
+ assert.equal(original.shadowKey,moreLight.shadowKey);assert.equal(original.shadowKey,onlyShadow.shadowKey);
+ assert.notEqual(original.visualKey,moreLight.visualKey);
+ assert.equal(original.visualKey,moreShadow.visualKey);assert.notEqual(original.shadowKey,moreShadow.shadowKey);
+ assert.equal(onlyShadow.visualLights.length,0);assert.equal(onlyShadow.shadowLights.length,1);
+ assert.equal(keys({shadowIntensity:0}).shadowLights.length,0);
+ assert.notEqual(original.shadowKey,keys({x:120}).shadowKey);assert.notEqual(original.visualKey,keys({x:120}).visualKey);
+});
+test('explicit independent shadow intensity persists in exports, imports and realtime merges without migrating old projects',()=>{
+ const old=light({intensity:70});assert.equal(Lighting.getShadowIntensity(old),70);assert.deepEqual(Lighting.validate(old),old);
+ for(const value of [0,1,75,100])assert.equal(Lighting.validate(light({shadowIntensity:value})).shadowIntensity,value);
+ for(const value of [-1,101,2.5,'80',null])assert.throws(()=>Lighting.validate(light({shadowIntensity:value})));
+ const base={version:1,types:[],statuses:[],scenes:[{id:'s',name:'Cena',canvas:{width:1920,height:1080},grid:{size:48},backgroundUrl:'',tokens:[],lights:[light({intensity:70,shadowIntensity:70})]}],maps:[],activeSceneId:'s',settings:{}};
+ const local=structuredClone(base),remote=structuredClone(base);
+ local.scenes[0].lights[0].intensity=20;remote.scenes[0].lights[0].shadowIntensity=95;
+ const merged=Realtime.merge(base,local,remote),saved=Store.validateProject(merged);
+ assert.equal(saved.scenes[0].lights[0].intensity,20);assert.equal(saved.scenes[0].lights[0].shadowIntensity,95);
+ assert.deepEqual(Store.joinProject(Store.partitionProject(saved)),saved);
+});

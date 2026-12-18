@@ -1,7 +1,7 @@
 /* Background renderer: no DOM, no project writes. A failed capability or image
    request returns an error so the page can use its existing compatible engine. */
 'use strict';
-importScripts('lighting.js?v=unified7');
+importScripts('lighting.js?v=shadowintensity8');
 const L=self.CombatLighting;
 let renderer,shadowCanvas,textureKey='',busy=false;
 const images=new Map(),MAX_IMAGES=36;

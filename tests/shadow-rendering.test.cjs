@@ -177,3 +177,15 @@ test('mobile settled shadows use normal alpha blending and moving shadows use th
  token.moving=true;token.rect.left+=48;r.render(l,[token],view,'static');assert.equal(c.style.mixBlendMode,'multiply');assert.equal(px(440,290)[0],255);
  token.moving=false;r.render(l,[token],view,'static');assert.equal(c.style.mixBlendMode,'normal');assert.ok(px(203,111)[3]>150);
 });
+
+test('independent intensities preserve actual cast pixels with the illumination muted to zero',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,makeCanvas=()=>createCanvas(300,150),canvas=makeCanvas(),field=makeCanvas(),renderer=Lighting.createShadowRenderer(canvas,()=>{},{makeCanvas});
+ const art=createCanvas(40,40);art.getContext('2d').fillRect(8,8,24,24);const image=await loadImage(art.toBuffer('image/png'));
+ const token={image,rect:{left:140,top:120,width:40,height:40}},world={width:640,height:320},view=Lighting.shadowWorldViewport(world,1);
+ const spec={id:'a',type:'radial',x:20,y:151.5,color:'#ffffff',intensity:100,shadowIntensity:100,radius:20,enabled:true,illuminateScene:true,dynamicDistance:false,shadowHeight:0,shadowDynamicDefinition:false,shadowDefinition:100};
+ const render=(patch,key)=>{const lights=Lighting.prepare([{...spec,...patch}],48);renderer.render(lights,[token],view,key);Lighting.renderLightTexture(field,lights,world,{makeCanvas});return {shadow:[...canvas.getContext('2d').getImageData(220,151,1,1).data],light:[...field.getContext('2d').getImageData(160,140,1,1).data]}};
+ const full=render({},'full'),dim=render({intensity:15},'dim'),dark=render({intensity:0},'dark'),weak=render({intensity:15,shadowIntensity:20},'weak');
+ assert.deepEqual(full.shadow,dim.shadow);assert.deepEqual(full.shadow,dark.shadow);
+ assert.ok(full.light[3]>dim.light[3]&&dim.light[3]>0);assert.equal(dark.light[3],0);
+ assert.deepEqual(weak.light,dim.light);assert.ok(weak.shadow[0]>full.shadow[0]&&weak.shadow[0]<255);
+});

@@ -16,11 +16,26 @@ test('cylindrical palette, card, arrow drag, corner resize and scenario overlay 
  const flush=()=>{for(let i=0;pending.size&&i<8;i++){const jobs=[...pending.values()];pending.clear();for(const fn of jobs)fn(0);}};
  const scene={id:'test',lights:[]},viewport={getBoundingClientRect:()=>({left:0,top:0,width:960,height:640})};
  try{
-  Lighting.create({dock,tool,list,palette,focalPalette,cylindricalPalette,editor,markers,background,workspace,statusLinks,statusSpectra,viewport,canEdit:()=>true,isMoving:()=>false,getScene:()=>scene,world:()=>({width:960,height:640}),origin:()=>({x:0,y:0}),cell:()=>48,scale:()=>1,camera:()=>({x:0,y:0}),tokens:()=>[],toWorld:(x,y)=>({x,y,insideViewport:true}),toClient:(x,y)=>({x,y}),editorBounds:()=>({left:0,top:0,width:960,height:640}),tokenOpen:()=>false,setTokenOpen(){},closeSceneDock(){}});
+  const controller=Lighting.create({dock,tool,list,palette,focalPalette,cylindricalPalette,editor,markers,background,workspace,statusLinks,statusSpectra,viewport,canEdit:()=>true,isMoving:()=>false,getScene:()=>scene,world:()=>({width:960,height:640}),origin:()=>({x:0,y:0}),cell:()=>48,scale:()=>1,camera:()=>({x:0,y:0}),tokens:()=>[],toWorld:(x,y)=>({x,y,insideViewport:true}),toClient:(x,y)=>({x,y}),editorBounds:()=>({left:0,top:0,width:960,height:640}),tokenOpen:()=>false,setTokenOpen(){},closeSceneDock(){}});
   tool.fire('click');flush();cylindricalPalette.fire('click');flush();
   assert.equal(scene.lights.length,1);const l=scene.lights[0];assert.equal(l.type,'cylindrical');assert.equal(l.width,8);assert.equal(l.height,6);
   assert.equal(by('#light-rectangle-controls').hidden,false);assert.equal(by('#light-radius-controls').hidden,true);assert.equal(by('#light-aperture-controls').hidden,true);assert.equal(by('#light-distance-controls').hidden,true);
   assert.equal(by('#light-shadow-definition').disabled,false);
+  assert.equal(by('#light-shadow-intensity').value,'70');assert.equal(l.shadowIntensity,70);
+  by('#light-intensity').value='20';by('#light-intensity').fire('input');flush();
+  assert.equal(l.intensity,20);assert.equal(l.shadowIntensity,70);
+  by('#light-shadow-intensity').value='95';by('#light-shadow-intensity').fire('input');flush();
+  assert.equal(l.intensity,20);assert.equal(l.shadowIntensity,95);
+  by('#light-shadow-intensity-number').value='120';by('#light-shadow-intensity-number').fire('change');flush();assert.equal(l.shadowIntensity,100);
+  by('#light-shadow-enabled').checked=false;by('#light-shadow-enabled').fire('change');flush();
+  assert.equal(by('#light-shadow-intensity').disabled,true);assert.equal(l.shadowIntensity,100);
+  by('#light-shadow-enabled').checked=true;by('#light-shadow-enabled').fire('change');flush();assert.equal(by('#light-shadow-intensity').disabled,false);
+  // An old scene has no explicit field: lowering the light keeps the old cast.
+  l.intensity=62;delete l.shadowIntensity;controller.refresh();flush();
+  assert.equal(by('#light-shadow-intensity').value,'62');
+  by('#light-intensity').value='10';by('#light-intensity').fire('input');flush();
+  assert.equal(l.intensity,10);assert.equal(l.shadowIntensity,62);
+
   const arrow=markers.children.find(n=>n.attrs['aria-label']?.startsWith('Girar direção')),corner=markers.children.find(n=>n.attrs['aria-label']?.startsWith('Redimensionar área'));
   assert.ok(arrow&&corner);assert.equal(arrow.hidden,false);assert.equal(corner.hidden,false);
   const old={x:l.x,y:l.y,width:l.width,height:l.height};

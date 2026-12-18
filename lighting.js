@@ -32,6 +32,9 @@ function conePlanes(direction,half){return [[-Math.sin(radians(direction-half)),
 // only the projection, never the light itself. Older projects opt in by default.
 const MAX_SHADOW_OPACITY=.72,DEFAULT_SHADOW_HEIGHT=50,DEFAULT_SHADOW_DEFINITION=80;
 const castsShadows=l=>l.shadowEnabled!==false;
+// Legacy sources keep their current appearance until either slider is edited.
+const getShadowIntensity=l=>l.shadowIntensity??l.intensity;
+const getShadowPower=l=>l.shadowPower??(l.shadowIntensity!==undefined?l.shadowIntensity/100:l.power??l.intensity/100);
 const hasDynamicDefinition=l=>l.type!=='cylindrical'&&l.shadowDynamicDefinition!==false;
 // A cylindrical light is a rectangular field of parallel rays. The field
 // and direction rotate together about its fixed center; size is local.
@@ -99,13 +102,14 @@ function rectangleTip(l,scale){const a=radians(l.direction),r=54/Math.max(.05,sc
 function rectangleCorner(l,cell){return rectanglePoint(l,l.width*cell/2,l.height*cell/2);}
 function rectangleResize(l,p,cell){const q=rectangleLocal(l,p.x,p.y);return {width:clamp(Math.round(2*q.x/cell),1,MAX_RECT_SIZE),height:clamp(Math.round(2*q.y/cell),1,MAX_RECT_SIZE)};}
 function shadowProjection(l,rect){
- if(!castsShadows(l)||!(l.power>0&&l.reach>0&&rect.width>0&&rect.height>0))return null;
+ const power=getShadowPower(l);
+ if(!castsShadows(l)||!(power>0&&l.reach>0&&rect.width>0&&rect.height>0))return null;
  const cx=rect.left+rect.width/2,cy=rect.top+rect.height/2,dx=cx-l.x,dy=cy-l.y,distance=Math.hypot(dx,dy),size=Math.min(rect.width,rect.height);
  if(l.type==='cylindrical'){
   const overlap=rectangleIntersection(l,rect);if(!overlap)return null;
   const center=overlap.reduce((p,q)=>[p[0]+q[0]/overlap.length,p[1]+q[1]/overlap.length],[rect.left,rect.top]);
   const strength=Math.max(rectangleFalloff(l,cx,cy),.5*rectangleFalloff(l,center[0],center[1]));
-  const opacity=MAX_SHADOW_OPACITY*l.power*strength;if(opacity<.002)return null;
+  const opacity=MAX_SHADOW_OPACITY*power*strength;if(opacity<.002)return null;
   const height=clamp((l.shadowHeight??DEFAULT_SHADOW_HEIGHT)/100,0,1),length=size*(.07+4.5*(1-height)**2);
   const definition=clamp((l.shadowDefinition??DEFAULT_SHADOW_DEFINITION)/100,0,1),blur=size*.20*(1-definition)**1.5;
   const u=l.axisX,v=l.axisY,anchorX=cx,anchorY=rect.top+rect.height;
@@ -118,7 +122,7 @@ function shadowProjection(l,rect){
   const x=dx+a*rect.width,y=dy+b*rect.height,d=Math.hypot(x,y);
   strength=Math.max(strength,.5*distanceFalloff(l,d)*angularFalloff(l,x,y,d));
  }
- const opacity=MAX_SHADOW_OPACITY*l.power*strength;if(opacity<.002)return null;
+ const opacity=MAX_SHADOW_OPACITY*power*strength;if(opacity<.002)return null;
  const u=dx/distance,v=dy/distance,height=clamp((l.shadowHeight??DEFAULT_SHADOW_HEIGHT)/100,0,1);
  // Near-overhead sources give a short contact cast; low sources produce a
  // longer cast, with a finite length for large maps/near-horizontal lights.
@@ -508,6 +512,7 @@ function renderLightTexture(canvas,lights,world,{makeCanvas=()=>document.createE
  };
  reset(out);out.setTransform(1,0,0,1,0,0);out.globalCompositeOperation='screen';
  for(const l of lights){
+  if(!(l.power>0))continue;
   reset(ctx);
   if(l.type==='cylindrical'){
    const q=l.area,f=rectangleFeather(l);
@@ -542,11 +547,20 @@ function validate(l){
  if((l.type==='focal'||l.type==='cylindrical')&&l.softness!==undefined&&(!Number.isInteger(l.softness)||l.softness<0||l.softness>100))throw Error('Suavização focal inválida.');
  if(l.dynamicDistance!==undefined&&typeof l.dynamicDistance!=='boolean')throw Error('Distância dinâmica inválida.');
  for(const key of ['shadowEnabled','shadowDynamicDefinition'])if(l[key]!==undefined&&typeof l[key]!=='boolean')throw Error('Configuração de sombra inválida.');
- for(const key of ['shadowHeight','shadowDefinition'])if(l[key]!==undefined&&(!Number.isInteger(l[key])||l[key]<0||l[key]>100))throw Error('Configuração de sombra inválida.');
- return {id:l.id,type:l.type,name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,...(l.type==='cylindrical'?{width:l.width,height:l.height,direction:l.direction,...(l.softness!==undefined?{softness:l.softness}:{})}:{radius:l.radius}),enabled:l.enabled,illuminateScene:l.illuminateScene,...(l.dynamicDistance!==undefined?{dynamicDistance:l.dynamicDistance}:{}),...Object.fromEntries(['shadowEnabled','shadowHeight','shadowDynamicDefinition','shadowDefinition'].filter(k=>l[k]!==undefined).map(k=>[k,l[k]])),...(l.type==='focal'?{aperture:l.aperture,direction:l.direction,...(l.softness!==undefined?{softness:l.softness}:{})}:{})};
+ for(const key of ['shadowHeight','shadowDefinition','shadowIntensity'])if(l[key]!==undefined&&(!Number.isInteger(l[key])||l[key]<0||l[key]>100))throw Error('Configuração de sombra inválida.');
+ return {id:l.id,type:l.type,name:l.name,x:l.x,y:l.y,color:l.color.toLowerCase(),intensity:l.intensity,...(l.type==='cylindrical'?{width:l.width,height:l.height,direction:l.direction,...(l.softness!==undefined?{softness:l.softness}:{})}:{radius:l.radius}),enabled:l.enabled,illuminateScene:l.illuminateScene,...(l.dynamicDistance!==undefined?{dynamicDistance:l.dynamicDistance}:{}),...Object.fromEntries(['shadowEnabled','shadowHeight','shadowDynamicDefinition','shadowDefinition','shadowIntensity'].filter(k=>l[k]!==undefined).map(k=>[k,l[k]])),...(l.type==='focal'?{aperture:l.aperture,direction:l.direction,...(l.softness!==undefined?{softness:l.softness}:{})}:{})};
 }
 function validateList(list){if(!Array.isArray(list)||list.length>MAX_LIGHTS)throw Error('Limite de fontes de luz por cena excedido.');const seen=new Set();return list.map(l=>{const clean=validate(l);if(seen.has(clean.id))throw Error('ID de iluminação duplicado.');seen.add(clean.id);return clean;});}
-function prepare(lights,cell){return lights.filter(l=>l.enabled&&l.intensity>0).map(l=>{const profile=l.type==='focal'?coneProfile(l):null;return {...l,...(l.type==='cylindrical'?{area:rectangleBounds(l,cell),axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),reach:Math.hypot(l.width,l.height)*cell/2}:{reach:l.radius*cell}),power:l.intensity/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(profile?{...profile,axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(profile.outerHalf)),planes:conePlanes(l.direction,profile.outerHalf),innerPlanes:conePlanes(l.direction,profile.innerHalf)}:{})};});}
+function prepare(lights,cell){return lights.filter(l=>l.enabled&&(l.intensity>0||(castsShadows(l)&&getShadowIntensity(l)>0))).map(l=>{const profile=l.type==='focal'?coneProfile(l):null;return {...l,...(l.type==='cylindrical'?{area:rectangleBounds(l,cell),axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),reach:Math.hypot(l.width,l.height)*cell/2}:{reach:l.radius*cell}),power:l.intensity/100,shadowPower:getShadowIntensity(l)/100,r:parseInt(l.color.slice(1,3),16),g:parseInt(l.color.slice(3,5),16),b:parseInt(l.color.slice(5,7),16),...(profile?{...profile,axisX:Math.cos(radians(l.direction)),axisY:Math.sin(radians(l.direction)),halfCos:Math.cos(radians(profile.outerHalf)),planes:conePlanes(l.direction,profile.outerHalf),innerPlanes:conePlanes(l.direction,profile.innerHalf)}:{})};});}
+// Separate the cache keys as well as the strengths: changing just shadow
+// intensity never invalidates the token illumination texture and vice versa.
+function effectRenderKeys(sceneId,cell,lights){
+ const geometry=l=>[l.id,l.type,l.x,l.y,l.reach,l.width,l.height,l.direction,l.aperture,l.softness,isDistanceDynamic(l)];
+ const visualLights=lights.filter(l=>l.power>0),shadowLights=lights.filter(l=>castsShadows(l)&&getShadowPower(l)>0);
+ return {visualLights,shadowLights,
+  visualKey:JSON.stringify([sceneId,cell,visualLights.map(l=>[geometry(l),l.color,l.power,l.illuminateScene])]),
+  shadowKey:JSON.stringify([sceneId,cell,shadowLights.map(l=>[geometry(l),getShadowPower(l),l.shadowHeight??DEFAULT_SHADOW_HEIGHT,hasDynamicDefinition(l),l.shadowDefinition??DEFAULT_SHADOW_DEFINITION])])};
+}
 // Precomputed dot product avoids trigonometry for every token and light.
 function insideBeam(l,dx,dy,distance){return l.type!=='focal'||distance===0||dx*l.axisX+dy*l.axisY>=distance*l.halfCos-1e-9;}
 // CSS conic coordinates start at the top, whereas map coordinates start at the right.
@@ -597,6 +611,7 @@ function clipHalfPlane(points,nx,ny,c){
  }return out;
 }
 function tokenLightPatch(l,rect){
+ if(!(l.power>0))return null;
  const {left,top,width,height}=rect;if(!(width>0&&height>0))return null;
  if(l.type==='cylindrical')return rectanglePatch(l,rect);
  const x=l.x-left,y=l.y-top,r=l.reach;
@@ -684,16 +699,17 @@ function create(o){
  const shadowRenderer=o.shadowCanvas?(root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,fallback,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  const rectangleControls=by('light-rectangle-controls'),rectangleWidth=by('light-rectangle-width'),rectangleWidthNumber=by('light-rectangle-width-number'),rectangleHeight=by('light-rectangle-height'),rectangleHeightNumber=by('light-rectangle-height-number'),radiusControls=by('light-radius-controls'),apertureControls=by('light-aperture-controls'),distanceControls=by('light-distance-controls'),shadowDynamicControls=by('light-shadow-dynamic-controls');
- const shadowEnabled=by('light-shadow-enabled'),shadowHeight=by('light-shadow-height'),shadowHeightNumber=by('light-shadow-height-number'),shadowDynamic=by('light-shadow-dynamic'),shadowDefinition=by('light-shadow-definition'),shadowDefinitionNumber=by('light-shadow-definition-number');
+ const shadowEnabled=by('light-shadow-enabled'),shadowIntensity=by('light-shadow-intensity'),shadowIntensityNumber=by('light-shadow-intensity-number'),shadowHeight=by('light-shadow-height'),shadowHeightNumber=by('light-shadow-height-number'),shadowDynamic=by('light-shadow-dynamic'),shadowDefinition=by('light-shadow-definition'),shadowDefinitionNumber=by('light-shadow-definition-number');
  function syncShadowFields(l){
   if(!shadowEnabled)return;const active=castsShadows(l),dynamic=hasDynamicDefinition(l);
   shadowEnabled.checked=active;shadowDynamic.checked=dynamic;
+  if(shadowIntensity&&shadowIntensityNumber){shadowIntensity.value=shadowIntensityNumber.value=String(getShadowIntensity(l));shadowIntensity.disabled=shadowIntensityNumber.disabled=!active;}
   shadowHeight.value=shadowHeightNumber.value=String(l.shadowHeight??DEFAULT_SHADOW_HEIGHT);
   shadowDefinition.value=shadowDefinitionNumber.value=String(l.shadowDefinition??DEFAULT_SHADOW_DEFINITION);
   shadowHeight.disabled=shadowHeightNumber.disabled=!active;shadowDynamic.disabled=!active||l.type==='cylindrical';if(shadowDynamicControls)shadowDynamicControls.hidden=l.type==='cylindrical';
   shadowDefinition.disabled=shadowDefinitionNumber.disabled=!active||dynamic;
  }
- let applyingDock=false,selected=null,sceneId=null,drag=null,paletteDrag=null,suppressClick=false,frame=0,motionFrame=false,lightingKey='',markerKey='',listKey='',activeLights=[],lit=new Set(),lastMotion=0,loading=false;
+ let applyingDock=false,selected=null,sceneId=null,drag=null,paletteDrag=null,suppressClick=false,frame=0,motionFrame=false,lightingKey='',visualKey='',shadowKey='',markerKey='',listKey='',activeLights=[],visualLights=[],shadowLights=[],lit=new Set(),lastMotion=0,loading=false;
  const canEdit=()=>!loading&&o.canEdit(),getScene=()=>o.getScene(),lights=()=>getScene()?.lights||[];
  const current=()=>lights().find(l=>l.id===selected);
  const markerNodes=new Map(),tokenCache=new WeakMap(),tokenRenderCache=new WeakMap(),focalNodes=new Map();
@@ -805,13 +821,18 @@ function create(o){
   editorLink.style.display='';
  }
  function openEditor(id){if(!canEdit()||!lights().some(l=>l.id===id))return;if(selected!==id||editor.hidden){finishEditorDrag();selected=id;editorPosition=editorPositions.get(editorPositionKey())||null;}editor.hidden=false;editor.inert=false;refreshEditor();positionEditor();markerKey='';listKey='';schedule();}
- function mutate(patch){if(!canEdit())return;const l=current();if(!l)return;Object.assign(l,patch);schedule();}
+ function mutate(patch){if(!canEdit())return;const l=current();if(!l)return;
+  // Materialize the legacy default BEFORE changing light intensity. Existing
+  // scenes keep exactly the previous shadow strength, without bulk migration.
+  if('intensity' in patch&&l.shadowIntensity===undefined)l.shadowIntensity=getShadowIntensity(l);
+  Object.assign(l,patch);schedule();
+ }
  function add(type,point){
   if(!canEdit()||o.isMoving())return;let scene=getScene();if((scene?.lights||[]).length>=MAX_LIGHTS)return;
   if(!scene){o.ensureScene();scene=getScene();}if(!scene)return;
   scene.lights??=[];let n=1;const prefix=type==='focal'?'Focal':type==='cylindrical'?'Cilíndrica':'Radial',names=new Set(scene.lights.map(l=>l.name));while(names.has(prefix+' '+n))n++;
   const world=o.world(),p=point||{x:world.width/2,y:world.height/2};
-  const l=validate({id:'light~'+crypto.randomUUID(),type,name:prefix+' '+n,x:Math.round(clamp(p.x,0,world.width)*10)/10,y:Math.round(clamp(p.y,0,world.height)*10)/10,color:'#ffcf89',intensity:70,radius:6,enabled:true,illuminateScene:false,dynamicDistance:type!=='cylindrical',shadowEnabled:true,shadowHeight:DEFAULT_SHADOW_HEIGHT,shadowDynamicDefinition:type!=='cylindrical',shadowDefinition:DEFAULT_SHADOW_DEFINITION,...(type==='focal'?{aperture:60,direction:0,softness:DEFAULT_SOFTNESS}:type==='cylindrical'?{width:DEFAULT_RECT_WIDTH,height:DEFAULT_RECT_HEIGHT,direction:0,softness:DEFAULT_SOFTNESS}:{})});
+  const l=validate({id:'light~'+crypto.randomUUID(),type,name:prefix+' '+n,x:Math.round(clamp(p.x,0,world.width)*10)/10,y:Math.round(clamp(p.y,0,world.height)*10)/10,color:'#ffcf89',intensity:70,radius:6,enabled:true,illuminateScene:false,dynamicDistance:type!=='cylindrical',shadowEnabled:true,shadowIntensity:70,shadowHeight:DEFAULT_SHADOW_HEIGHT,shadowDynamicDefinition:type!=='cylindrical',shadowDefinition:DEFAULT_SHADOW_DEFINITION,...(type==='focal'?{aperture:60,direction:0,softness:DEFAULT_SOFTNESS}:type==='cylindrical'?{width:DEFAULT_RECT_WIDTH,height:DEFAULT_RECT_HEIGHT,direction:0,softness:DEFAULT_SOFTNESS}:{})});
   scene.lights.push(l);openEditor(l.id);schedule();
  }
  function move(id,p){if(!canEdit()||o.isMoving())return;const l=lights().find(l=>l.id===id);if(!l)return;const world=o.world();l.x=Math.round(clamp(p.x,0,world.width)*10)/10;l.y=Math.round(clamp(p.y,0,world.height)*10)/10;schedule();}
@@ -881,8 +902,8 @@ function create(o){
  function prepareCameraRaster(world,texture,shadowLights,interactive){
   if(!cameraRaster)return;
   if(interactive||loading||o.isMoving()||drag||aimDrag||softDrag){cameraRaster.request(null);return;}
-  const textureKey=JSON.stringify([lightingKey,world.width,world.height]);
-  if(activeLights.length&&texture?.key!==textureKey){cameraRaster.request(null);return;}
+  const textureKey=JSON.stringify([visualKey,world.width,world.height]);
+  if(visualLights.length&&texture?.key!==textureKey){cameraRaster.request(null);return;}
   const origin=o.origin(),cell=o.cell(),showDamage=document.documentElement.dataset.showTokenDamage!=='false',art=[];
   for(const token of workspace.querySelectorAll(':scope > [data-type="token"]')){
    if(token.dataset.dead==='true'||token.dataset.positioned!=='true')continue;
@@ -900,11 +921,14 @@ function create(o){
  }
  function render(time=0){
   frame=0;const scene=getScene(),items=scene?.lights||[],cell=o.cell();
-  if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey='';textureState=null;shadowRenderer?.clear();}
+  if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey=visualKey=shadowKey='';textureState=null;shadowRenderer?.clear();}
   if(selected&&!current())closeEditor();
   const key=JSON.stringify([sceneId,cell,items]);
   if(key!==lightingKey){lightingKey=key;activeLights=prepare(items,cell);
-   const sceneLights=activeLights.filter(l=>l.illuminateScene),layers=sceneLights.filter(l=>l.type==='radial').map(l=>distanceGradient(l,fmt(l.x)+'px '+fmt(l.y)+'px',.60,true));
+   const effects=effectRenderKeys(sceneId,cell,activeLights);
+   visualLights=effects.visualLights;shadowLights=effects.shadowLights;shadowKey=effects.shadowKey;
+   if(effects.visualKey!==visualKey){visualKey=effects.visualKey;
+   const sceneLights=visualLights.filter(l=>l.illuminateScene),layers=sceneLights.filter(l=>l.type==='radial').map(l=>distanceGradient(l,fmt(l.x)+'px '+fmt(l.y)+'px',.60,true));
    background.style.backgroundImage=layers.join(',')||'none';background.hidden=!sceneLights.length;
    const directionalLights=sceneLights.filter(l=>l.type!=='radial'),wanted=new Set(directionalLights.map(l=>l.id));
    for(const [id,node] of focalNodes)if(!wanted.has(id)){node.remove();focalNodes.delete(id);}
@@ -913,15 +937,15 @@ function create(o){
     const mask=cyl?rectangleMask(l,q.left,q.top,q.width,q.height,true):focalMask(l),gradient=cyl?solidGradient(l,.60):distanceGradient(l,'center',.60,true);
     Object.assign(node.style,{left:q.left+'px',top:q.top+'px',width:q.width+'px',height:q.height+'px',transform:cyl?'rotate('+l.direction+'deg)':'none',transformOrigin:'center',backgroundImage:gradient,maskImage:mask||'none',webkitMaskImage:mask||'none',maskComposite:cyl?'intersect':'add',webkitMaskComposite:cyl?'source-in':'source-over'});
    }
+   }
   }
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
   renderMarkers(items);renderAim();if(!editor.hidden)positionEditor();
-  const shadowLights=activeLights.filter(castsShadows);
   if(shadowRenderer)workspace.dataset.dynamicShadows=String(shadowLights.length>0);
   if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();cameraRaster?.request(null);return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera(),world=o.world();
-  const texture=textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
-  const tokenLightKey=texture?'texture:'+texture.url:lightingKey;
+  const texture=visualLights.length&&textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
+  const tokenLightKey=texture?'texture:'+texture.url:visualKey;
   const all=o.tokens(),updates=[],shadowTokens=[];let moving=false,movingCount=0;
   for(const token of all){if(!token.isConnected||token.dataset.dead==='true'){tokenRenderCache.delete(token);updates.push([token,null]);continue;}
    const grid=o.tokenGrid(token),image=token.querySelector('.token__image');let rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
@@ -929,7 +953,7 @@ function create(o){
    if(inMotion){moving=true;movingCount++;const visual=o.visualTokenRect?.(token);if(visual)rect=visual;else if(!o.visualTokenRect){const r=token.getBoundingClientRect();rect={left:(r.left-bounds.left-camera.x)/scale,top:(r.top-bounds.top-camera.y)/scale,width:r.width/scale,height:r.height/scale};}}
    const imageKey=image?.currentSrc||image?.src,prev=tokenRenderCache.get(token);
    if(!prev||prev.light!==tokenLightKey||prev.image!==imageKey||prev.left!==rect.left||prev.top!==rect.top||prev.width!==rect.width||prev.height!==rect.height){
-    if(texture)updates.push([token,texture,rect,image]);else updates.push([token,tokenLightLayers(activeLights,rect)]);tokenRenderCache.set(token,{light:tokenLightKey,image:imageKey,...rect});
+    if(texture)updates.push([token,texture,rect,image]);else updates.push([token,tokenLightLayers(visualLights,rect)]);tokenRenderCache.set(token,{light:tokenLightKey,image:imageKey,...rect});
    }
    shadowTokens.push({rect,image,moving:inMotion});
   }
@@ -949,8 +973,8 @@ function create(o){
   const beforeRender=root.performance?.now?.()??0;
   const maxShadowPixels=coarse?(compatibility?600000:900000):(compatibility||interactive&&work>budget?1500000:3000000);
   const view=shadowWorldViewport(world,quality*dpr,maxShadowPixels,coarse?1536:2560);
-  const textureSpec={key:JSON.stringify([lightingKey,world.width,world.height]),lights:activeLights,world,maxPixels:coarse?600000:2000000,maxSide:coarse?1200:2048};
-  shadowRenderer?.render(shadowLights,shadowTokens,view,lightingKey,{cacheCasts:!(drag||aimDrag||softDrag),texture:textureSpec});
+  const textureSpec={key:JSON.stringify([visualKey,world.width,world.height]),lights:visualLights,world,maxPixels:coarse?600000:2000000,maxSide:coarse?1200:2048};
+  shadowRenderer?.render(shadowLights,shadowTokens,view,shadowKey,{cacheCasts:!(drag||aimDrag||softDrag),texture:textureSpec});
   const cost=(root.performance?.now?.()??beforeRender)-beforeRender;
   // Animation itself stays on the compositor. Lighting has its own adaptive
   // budget and catches up to the exact full-quality destination when idle.
@@ -979,7 +1003,7 @@ function create(o){
   button.addEventListener('click',()=>{if(suppressClick){suppressClick=false;return;}add(type);});
  }
  color.addEventListener('input',()=>mutate({color:color.value}));
- for(const [range,number,key,min,max] of [[intensity,intensityNumber,'intensity',0,100],[radius,radiusNumber,'radius',1,MAX_RADIUS],[rectangleWidth,rectangleWidthNumber,'width',1,MAX_RECT_SIZE],[rectangleHeight,rectangleHeightNumber,'height',1,MAX_RECT_SIZE],[aperture,apertureNumber,'aperture',MIN_APERTURE,MAX_APERTURE],[direction,directionNumber,'direction',0,359],[softness,softnessNumber,'softness',0,100],[shadowHeight,shadowHeightNumber,'shadowHeight',0,100],[shadowDefinition,shadowDefinitionNumber,'shadowDefinition',0,100]]){
+ for(const [range,number,key,min,max] of [[intensity,intensityNumber,'intensity',0,100],[radius,radiusNumber,'radius',1,MAX_RADIUS],[rectangleWidth,rectangleWidthNumber,'width',1,MAX_RECT_SIZE],[rectangleHeight,rectangleHeightNumber,'height',1,MAX_RECT_SIZE],[aperture,apertureNumber,'aperture',MIN_APERTURE,MAX_APERTURE],[direction,directionNumber,'direction',0,359],[softness,softnessNumber,'softness',0,100],[shadowIntensity,shadowIntensityNumber,'shadowIntensity',0,100],[shadowHeight,shadowHeightNumber,'shadowHeight',0,100],[shadowDefinition,shadowDefinitionNumber,'shadowDefinition',0,100]]){
   if(!range||!number)continue;
   range.addEventListener('input',()=>{if(range.disabled)return;if((key==='aperture'&&current()?.type!=='focal')||((key==='direction'||key==='softness')&&!directional(current()))||((key==='width'||key==='height')&&current()?.type!=='cylindrical'))return;number.value=range.value;mutate({[key]:Number(range.value)});});
   number.addEventListener('change',()=>{if(number.disabled)return;if((key==='aperture'&&current()?.type!=='focal')||((key==='direction'||key==='softness')&&!directional(current()))||((key==='width'||key==='height')&&current()?.type!=='cylindrical'))return;const n=clamp(Math.round(Number(number.value)||min),min,max);range.value=number.value=String(n);mutate({[key]:n});});
@@ -995,5 +1019,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
  return {schedule,cameraChanged,setCameraGesture:active=>cameraRaster?.setActive(active),refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,getShadowIntensity,effectRenderKeys,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);
