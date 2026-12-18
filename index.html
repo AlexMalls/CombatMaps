@@ -828,6 +828,23 @@
       border-color: rgb(207 255 232 / 78%);
       box-shadow: 0 0 0 1px rgb(7 61 61 / 72%), 0 0 16px rgb(172 214 198 / 18%);
     }
+    /* A shared, precomputed exterior path replaces the box only when ready.
+       The original box stays as a fallback for inaccessible/empty artwork. */
+    [data-type="token"][data-selected="true"][data-selection-outline="true"]::after {
+      inset: auto;
+      left: 50%; top: 50%;
+      width: var(--token-outline-width);
+      height: var(--token-outline-height);
+      transform: translate(-50%, -50%);
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      background-image: var(--token-outline-image);
+      background-position: center;
+      background-size: 100% 100%;
+      background-repeat: no-repeat;
+      transition: none;
+    }
     .token__resize-handle {
       position: absolute;
       z-index: 2;
@@ -1971,6 +1988,7 @@
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js?v=motion3"></script>
   <script src="token-motion.js?v=motion3"></script>
+  <script src="token-selection-outline.js?v=outline1"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
 (function(root){
@@ -2138,6 +2156,13 @@
       const cameraViewport = document.getElementById("camera-viewport");
       const cameraStage = document.getElementById("camera-stage");
       const workspaceLayers = document.getElementById("workspace-layers");
+      const selectionOutline = window.TokenSelectionOutline.create();
+      workspaceLayers.addEventListener("load", event => {
+        if (event.target.matches?.(".token__image")) {
+          const token = event.target.closest('[data-type="token"]');
+          if (token) selectionOutline.update(token);
+        }
+      }, true);
       const lasso = document.getElementById("token-lasso");
       const lassoPath = document.getElementById("token-lasso-path");
       const tokenActionMenu = document.getElementById("token-action-menu");
@@ -5405,6 +5430,7 @@
         if(token.dataset.selected===value)return;
         token.dataset.selected=value;
         token.setAttribute("aria-pressed",value);
+        if (selected) selectionOutline.update(token);
       }
 
       function setGridPointMarkerList(nextMarkers) {
@@ -7936,7 +7962,7 @@
             Object.assign(token.dataset, { gridCol: String(value.col), gridRow: String(value.row), gridSize: String(value.size) });
             Object.assign(getTokenInfo(token), { life: value.life, maxLife: value.maxLife, status: value.status });
             const image = token.querySelector(".token__image"), source = TOKEN_TYPES[value.typeId].image;
-            if (image.getAttribute("src") !== source) image.src = source;
+            if (image.getAttribute("src") !== source) { image.src = source; selectionOutline.update(token); }
             if(previousLife!==value.life||previousMaxLife!==value.maxLife||previousStatus!==value.status)updateTokenHealthVisuals(token);
             // A morte é uma mudança de vida, não uma exclusão. Não repetir em snapshots iguais.
             reconcileRemoteTokenLife(token, previousLife, value.life, token.parentElement === workspaceLayers && saved.id === activeSceneId);
