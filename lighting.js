@@ -200,15 +200,15 @@ function containedImageRect(rect,image){
 // darken operation. Per pixel min(gray_a,gray_b) == max(shadow opacity).
 // Do NOT blend transparent black stamps directly: that accumulates opacity.
 // No pixel reads, so remote/cloud image assets remain usable without CORS.
-function createShadowRenderer(canvas,onChange=()=>{}){
- const context=canvas.getContext('2d',{alpha:true}),stamp=document.createElement('canvas'),scratch=stamp.getContext('2d'),coverage=document.createElement('canvas'),coverageContext=coverage.getContext('2d'),cast=document.createElement('canvas'),castContext=cast.getContext('2d'),sprites=new Map(),staticBase=document.createElement('canvas'),staticContext=staticBase.getContext('2d'),staticBlockers=document.createElement('canvas'),blockerContext=staticBlockers.getContext('2d');
- const castCache=new Map(),CAST_CACHE_BYTES=16*1024*1024;let castCacheBytes=0,castCacheScope='';
+function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.createElement('canvas'),cacheBytes=16*1024*1024,reuseParallel=false}={}){
+ const context=canvas.getContext('2d',{alpha:true}),stamp=makeCanvas(),scratch=stamp.getContext('2d'),coverage=makeCanvas(),coverageContext=coverage.getContext('2d'),cast=makeCanvas(),castContext=cast.getContext('2d'),sprites=new Map(),staticBase=makeCanvas(),staticContext=staticBase.getContext('2d'),staticBlockers=makeCanvas(),blockerContext=staticBlockers.getContext('2d');
+ const castCache=new Map(),CAST_CACHE_BYTES=cacheBytes,templates=new Map(),TEMPLATE_BYTES=4*1024*1024;let castCacheBytes=0,castCacheScope='',templateBytes=0,templateBuilds=0,templateHits=0;
  let renderedKey='',staticKey='',staticDrawn=false,spriteRevision=0,lastStats={staticRebuilt:false,staticCasters:0,movingCasters:0};
  // Releasing backing stores explicitly avoids Safari retaining many discarded
  // canvases until the next garbage collection.
  function releaseTile(entry){entry.canvas.width=1;entry.canvas.height=1;}
  function clearCastCache(){for(const entry of castCache.values())releaseTile(entry);castCache.clear();castCacheBytes=0;}
- function clear(){renderedKey=staticKey=castCacheScope='';clearCastCache();canvas.hidden=true;}
+ function clear(){renderedKey=staticKey=castCacheScope='';clearCastCache();for(const entry of templates.values())releaseTile(entry);templates.clear();templateBytes=0;canvas.hidden=true;}
  const blurAvailable=(()=>{
   if(!scratch||!('filter' in scratch))return false;
   try{
@@ -232,10 +232,10 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   for(let i=0;i<5;i++){scratch.globalAlpha=opacity*weights[i];scratch.drawImage(coverage,0,0,w,h,0,(i-2)*blur,w,h);}
  }
  function buildMask(image){
-  const mask=document.createElement('canvas'),ratio=Math.min(1,256/Math.max(image.naturalWidth,image.naturalHeight));
+  const mask=makeCanvas(),ratio=Math.min(1,256/Math.max(image.naturalWidth,image.naturalHeight));
   mask.width=Math.max(1,Math.round(image.naturalWidth*ratio));mask.height=Math.max(1,Math.round(image.naturalHeight*ratio));
   const ctx=mask.getContext('2d');if(!ctx)return null;
-  try{ctx.drawImage(image,0,0,mask.width,mask.height);}catch{return null;}
+  try{ctx.drawImage(image.bitmap||image,0,0,mask.width,mask.height);}catch{return null;}
   ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000';ctx.fillRect(0,0,mask.width,mask.height);
   return mask;
  }
@@ -256,7 +256,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   return groups.map((g,i)=>{
    g.bottom=Math.min(g.bottom,Math.ceil(g.fy*h));
    const width=g.right-g.left,height=g.bottom-g.top;if(width<=0||height<=0)return null;
-   const part=document.createElement('canvas');part.width=width;part.height=height;const ctx=part.getContext('2d'),pixels=ctx.createImageData(width,height);
+   const part=makeCanvas();part.width=width;part.height=height;const ctx=part.getContext('2d');if(!ctx)throw Error('Memória de sombra indisponível');const pixels=ctx.createImageData(width,height);
    for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(labels[(y+g.top)*w+x+g.left]===i)pixels.data[(y*width+x)*4+3]=255;
    ctx.putImageData(pixels,0,0);ctx.globalCompositeOperation='destination-in';ctx.drawImage(mask,-g.left,-g.top);
    return {fx:g.fx,fy:g.fy,hx:g.hx,hy:g.hy,referenceHeight,left:g.left/w,top:g.top/h,right:g.right/w,bottom:g.bottom/h,mask:part};
@@ -277,6 +277,35 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   }
   return value;
  }
+ // Parallel lights share the exact same projection for identical artwork,
+ // footprint, direction and height. Bake its full-opacity blurred silhouette
+ // once, then translate and clip it independently at every ground contact.
+ function projectionTemplate(image,sprite,l,p,fit,ratio){
+  if(!reuseParallel||l.type!=='cylindrical')return null;
+  const key=JSON.stringify([spriteRevision,image.currentSrc||image.src,fit.width,fit.height,p.u,p.v,p.length,p.blur,ratio]);
+  if(templates.has(key)){const tile=templates.get(key);templates.delete(key);templates.set(key,tile);templateHits++;return tile;}
+  const projections=sprite.parts.map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
+  const x=Math.floor((Math.min(...projections.map(q=>q.left))-pad-fit.left)*ratio),y=Math.floor((Math.min(...projections.map(q=>q.top))-pad-fit.top)*ratio);
+  const w=Math.ceil((Math.max(...projections.map(q=>q.right))+pad-fit.left)*ratio)-x,h=Math.ceil((Math.max(...projections.map(q=>q.bottom))+pad-fit.top)*ratio)-y,bytes=w*h*4;
+  if(!(w>0&&h>0)||bytes>TEMPLATE_BYTES/4||w>1024||h>1024)return null;
+  if(stamp.width<w)stamp.width=w;if(stamp.height<h)stamp.height=h;if(cast.width<w)cast.width=w;if(cast.height<h)cast.height=h;
+  castContext.setTransform(1,0,0,1,0,0);castContext.clearRect(0,0,w,h);
+  for(const q of projections){
+   const tx=(q.ax-fit.left)*ratio-x,ty=(q.ay-fit.top)*ratio-y;
+   castContext.setTransform(ratio*q.a,ratio*q.b,ratio*q.c,ratio*q.d,tx,ty);
+   if(q.width>0&&q.height>0){const part=q.part,sourceHeight=part.mask.height*q.height/((part.bottom-part.top)*fit.height);castContext.drawImage(part.mask,0,0,part.mask.width,sourceHeight,q.x0,q.y0,q.width,q.height);}
+  }
+  castContext.setTransform(1,0,0,1,0,0);
+  scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='source-over';scratch.globalAlpha=1;scratch.clearRect(0,0,w,h);
+  scratch.save();const blur=p.blur*ratio;
+  if(blur>.15&&!blurAvailable)portableBlur(w,h,blur,1);
+  else{if(blurAvailable)scratch.filter=blur>.15?'blur('+blur+'px)':'none';scratch.drawImage(cast,0,0,w,h,0,0,w,h);}
+  scratch.restore();
+  const tile=makeCanvas();tile.width=w;tile.height=h;const c=tile.getContext('2d');if(!c)return null;
+  c.drawImage(stamp,0,0,w,h,0,0,w,h);
+  while(templateBytes+bytes>TEMPLATE_BYTES&&templates.size){const first=templates.keys().next().value,entry=templates.get(first);templates.delete(first);templateBytes-=entry.bytes;releaseTile(entry);}
+  const result={canvas:tile,x,y,w,h,bytes};templates.set(key,result);templateBytes+=bytes;templateBuilds++;return result;
+ }
  function drawCasts(target,lights,tokens,view,cacheable=false){
   const {left,top,ratio,pixelWidth:W,pixelHeight:H}=view;
   let drawn=false,casters=0;
@@ -291,13 +320,19 @@ function createShadowRenderer(canvas,onChange=()=>{}){
     const margin=p.length*1.7+Math.max(fit.width,fit.height)+p.blur*3+2;
     if(fit.left+fit.width+margin<left||fit.top+fit.height+margin<top||fit.left-margin>left+view.width||fit.top-margin>top+view.height)continue;
     const sprite=silhouette(image);if(!sprite)continue;casters++;
-    const projections=sprite.parts.map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
-    p.left=Math.min(...projections.map(q=>q.left))-pad;p.top=Math.min(...projections.map(q=>q.top))-pad;
-    p.right=Math.max(...projections.map(q=>q.right))+pad;p.bottom=Math.max(...projections.map(q=>q.bottom))+pad;
+    const template=projectionTemplate(image,sprite,l,p,fit,ratio);
+    const projections=template?null:sprite.parts.map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
+    if(template){p.left=fit.left+template.x/ratio;p.top=fit.top+template.y/ratio;p.right=p.left+template.w/ratio;p.bottom=p.top+template.h/ratio;}
+    else{p.left=Math.min(...projections.map(q=>q.left))-pad;p.top=Math.min(...projections.map(q=>q.top))-pad;p.right=Math.max(...projections.map(q=>q.right))+pad;p.bottom=Math.max(...projections.map(q=>q.bottom))+pad;}
     const x0=Math.max(0,Math.floor((p.left-left)*ratio)),y0=Math.max(0,Math.floor((p.top-top)*ratio)),x1=Math.min(W,Math.ceil((p.right-left)*ratio)),y1=Math.min(H,Math.ceil((p.bottom-top)*ratio)),w=x1-x0,h=y1-y0;
     if(w<=0||h<=0)continue;
     if(stamp.width<w)stamp.width=Math.min(W,Math.max(w,stamp.width*2));
     if(stamp.height<h)stamp.height=Math.min(H,Math.max(h,stamp.height*2));
+    if(template){
+     scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='source-over';scratch.globalAlpha=1;scratch.clearRect(0,0,w,h);scratch.save();scratch.globalAlpha=p.opacity;
+     scratch.drawImage(template.canvas,(fit.left-left)*ratio+template.x-x0,(fit.top-top)*ratio+template.y-y0);
+     scratch.restore();
+    }else{
     if(cast.width<w)cast.width=Math.min(W,Math.max(w,cast.width*2));
     if(cast.height<h)cast.height=Math.min(H,Math.max(h,cast.height*2));
     // Union the full-strength silhouettes before applying opacity or blur.
@@ -318,6 +353,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
      scratch.drawImage(cast,0,0,w,h,0,0,w,h);
     }
     scratch.restore();
+    }
     // Respect range and cone feathering, even when the projected silhouette
     // extends beyond its caster or touches the perimeter of the light.
     scratch.setTransform(ratio,0,0,ratio,-left*ratio-x0,-top*ratio-y0);
@@ -366,7 +402,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
     if(cacheable&&w*h*4<=CAST_CACHE_BYTES/8){
      const bytes=w*h*4;
      while(castCacheBytes+bytes>CAST_CACHE_BYTES&&castCache.size){const first=castCache.keys().next().value,entry=castCache.get(first);castCacheBytes-=entry.bytes;castCache.delete(first);releaseTile(entry);}
-     const tile=document.createElement('canvas');tile.width=w;tile.height=h;
+     const tile=makeCanvas();tile.width=w;tile.height=h;
      const tileContext=tile.getContext('2d');if(tileContext){tileContext.drawImage(stamp,0,0,w,h,0,0,w,h);castCache.set(cacheKey,{canvas:tile,x:x0,y:y0,bytes});castCacheBytes+=bytes;}
     }
     target.drawImage(stamp,0,0,w,h,x0,y0,w,h);drawn=true;
@@ -384,7 +420,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   target.setTransform(1,0,0,1,0,0);
  }
  function resize(layer,W,H){if(layer.width!==W)layer.width=W;if(layer.height!==H)layer.height=H;}
- function render(lights,tokens,view,lightingKey,{cacheCasts=true}={}){
+ function render(lights,tokens,view,lightingKey,{cacheCasts=true,forceFrame=false}={}){
   if(!context||!scratch||!coverageContext||!castContext||!staticContext||!blockerContext||!view||!lights.length||!tokens.length){clear();return;}
   const {left,top,ratio,pixelWidth:W,pixelHeight:H}=view;
   const signature=({rect,image,moving})=>[rect,image?.currentSrc||image?.src,image?.complete,image?.naturalWidth,image?.naturalHeight,!!moving];
@@ -393,7 +429,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   if(scope!==castCacheScope){castCacheScope=scope;clearCastCache();}
   const nextStaticKey=JSON.stringify([scope,fixed.map(signature)]);
   const key=JSON.stringify([nextStaticKey,mobile.map(signature)]);
-  if(key===renderedKey)return;renderedKey=key;
+  if(key===renderedKey&&!forceFrame)return;renderedKey=key;
   const prepareTokens=list=>list.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({image,rect})=>({image,fit:containedImageRect(rect,image)}));
   lastStats={staticRebuilt:nextStaticKey!==staticKey,staticCasters:0,movingCasters:0};
   if(nextStaticKey!==staticKey){
@@ -408,7 +444,7 @@ function createShadowRenderer(canvas,onChange=()=>{}){
    drawBlockers(blockerContext,stationary,view);
   }
   resize(canvas,W,H);
-  Object.assign(canvas.style,{left:left+'px',top:top+'px',width:W/ratio+'px',height:H/ratio+'px'});
+  if(canvas.style)Object.assign(canvas.style,{left:left+'px',top:top+'px',width:W/ratio+'px',height:H/ratio+'px'});
   context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';context.clearRect(0,0,W,H);context.drawImage(staticBase,0,0);
   const dynamic=prepareTokens(mobile),result=drawCasts(context,lights,dynamic,view);lastStats.movingCasters=result.casters;
   if(staticDrawn||result.drawn){
@@ -417,7 +453,57 @@ function createShadowRenderer(canvas,onChange=()=>{}){
   }
   context.setTransform(1,0,0,1,0,0);context.globalCompositeOperation='source-over';canvas.hidden=!(staticDrawn||result.drawn);
  }
- return {render,clear,stats:()=>({...lastStats})};
+ return {render,clear,stats:()=>({...lastStats,...(reuseParallel?{templateBuilds,templateHits}:{})})};
+}
+
+// Render a shared, bounded world-space light texture. All token masks sample
+// this one texture rather than maintaining independent CSS gradients per light.
+function lightTextureSize(world,maxPixels=600000,maxSide=1200){
+ const w=world.width,h=world.height;
+ if(!(w>0&&h>0))return null;
+ const ratio=Math.min(1,maxSide/Math.max(w,h),Math.sqrt(maxPixels/(w*h)));
+ return {width:Math.max(1,Math.round(w*ratio)),height:Math.max(1,Math.round(h*ratio)),worldWidth:w,worldHeight:h};
+}
+function renderLightTexture(canvas,lights,world,{makeCanvas=()=>document.createElement('canvas'),maxPixels=600000,maxSide=1200}={}){
+ const size=lightTextureSize(world,maxPixels,maxSide);if(!size)return null;
+ const {width:W,height:H}=size,sx=W/world.width,sy=H/world.height;
+ const layer=makeCanvas(),angular=makeCanvas();canvas.width=layer.width=angular.width=W;canvas.height=layer.height=angular.height=H;
+ const out=canvas.getContext('2d'),ctx=layer.getContext('2d'),mask=angular.getContext('2d');
+ if(!out||!ctx||!mask)throw Error('Textura de luz indisponível');
+ const reset=c=>{c.setTransform(1,0,0,1,0,0);c.globalAlpha=1;c.globalCompositeOperation='source-over';c.clearRect(0,0,W,H);c.setTransform(sx,0,0,sy,0,0);};
+ const rgba=(l,a)=>'rgba('+l.r+','+l.g+','+l.b+','+fmt(a)+')';
+ const edgeGradient=(c,a,b,feather)=>{
+  const g=c.createLinearGradient(a[0],a[1],b[0],b[1]);if(!feather){g.addColorStop(0,'#fff');g.addColorStop(1,'#fff');return g;}
+  for(let i=0;i<=6;i++)g.addColorStop(feather*i/6,'rgba(255,255,255,'+smooth(i/6)+')');
+  g.addColorStop(1-feather,'#fff');for(let i=1;i<=6;i++)g.addColorStop(1-feather+feather*i/6,'rgba(255,255,255,'+smooth(1-i/6)+')');return g;
+ };
+ reset(out);out.setTransform(1,0,0,1,0,0);out.globalCompositeOperation='screen';
+ for(const l of lights){
+  reset(ctx);
+  if(l.type==='cylindrical'){
+   const q=l.area,f=rectangleFeather(l);
+   ctx.translate(l.x,l.y);ctx.rotate(radians(l.direction));
+   ctx.fillStyle=rgba(l,l.power*.72);ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);
+   if(f){ctx.globalCompositeOperation='destination-in';ctx.fillStyle=edgeGradient(ctx,[-q.width/2,0],[q.width/2,0],f);ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);ctx.fillStyle=edgeGradient(ctx,[0,-q.height/2],[0,q.height/2],f);ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);}
+  }else{
+   const g=ctx.createRadialGradient(l.x,l.y,0,l.x,l.y,l.reach);
+   const positions=isDistanceDynamic(l)?[0,.125,.25,.375,.5,.625,.75,.875,1]:[0,.92,.94,.96,.98,1];
+   for(const t of positions)g.addColorStop(t,rgba(l,l.power*.72*distanceFalloff(l,t*l.reach)));
+   ctx.fillStyle=g;ctx.fillRect(l.x-l.reach,l.y-l.reach,l.reach*2,l.reach*2);
+   if(l.type==='focal'){
+    reset(mask);
+    // Build the cone alpha exactly once for the scene, with nested sectors.
+    const feather=l.outerHalf-l.innerHalf,steps=feather>1e-9?12:1;let prev=0;
+    mask.fillStyle='#fff';
+    for(let i=1;i<=steps;i++){const weight=smooth(i/steps),half=l.outerHalf-feather*(i-.5)/steps;mask.globalAlpha=(weight-prev)/(1-prev);prev=weight;mask.beginPath();mask.moveTo(l.x,l.y);mask.arc(l.x,l.y,l.reach,radians(l.direction-half),radians(l.direction+half));mask.closePath();mask.fill();}
+    mask.globalAlpha=1;ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='destination-in';ctx.drawImage(angular,0,0);
+   }
+  }
+  out.drawImage(layer,0,0);
+ }
+ out.globalCompositeOperation='source-over';
+ layer.width=angular.width=1;layer.height=angular.height=1;
+ return size;
 }
 
 function validate(l){
@@ -554,7 +640,11 @@ function editorLinkEndpoints(anchor,position,width,height,markerRadius=18){
 }
 function create(o){
  const {dock,tool,list,palette,focalPalette,cylindricalPalette,editor,markers,background,workspace,viewport}=o;
- const shadowRenderer=o.shadowCanvas?createShadowRenderer(o.shadowCanvas,schedule):null;
+ let textureState=null;
+ const optimized=!!o.lowPower?.();
+ if(optimized)workspace.dataset.optimizedLighting='true';
+ const fallback=()=>createShadowRenderer(o.shadowCanvas,schedule,{cacheBytes:optimized?6*1024*1024:16*1024*1024,reuseParallel:optimized});
+ const shadowRenderer=o.shadowCanvas?(optimized&&root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,fallback,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  const rectangleControls=by('light-rectangle-controls'),rectangleWidth=by('light-rectangle-width'),rectangleWidthNumber=by('light-rectangle-width-number'),rectangleHeight=by('light-rectangle-height'),rectangleHeightNumber=by('light-rectangle-height-number'),radiusControls=by('light-radius-controls'),apertureControls=by('light-aperture-controls'),distanceControls=by('light-distance-controls'),shadowDynamicControls=by('light-shadow-dynamic-controls');
  const shadowEnabled=by('light-shadow-enabled'),shadowHeight=by('light-shadow-height'),shadowHeightNumber=by('light-shadow-height-number'),shadowDynamic=by('light-shadow-dynamic'),shadowDefinition=by('light-shadow-definition'),shadowDefinitionNumber=by('light-shadow-definition-number');
@@ -715,13 +805,27 @@ function create(o){
   }
  }
  function clearToken(token){const old=tokenCache.get(token);if(!old||!old.key)return;old.overlay.hidden=true;token.removeAttribute('data-lit');old.key='';lit.delete(token);}
+ function applyTextureToken(token,texture,rect,image){
+  if(!image||!texture){clearToken(token);return;}
+  let old=tokenCache.get(token);
+  if(!old){const overlay=document.createElement('span');overlay.className='token__illumination';overlay.setAttribute('aria-hidden','true');image.after(overlay);old={overlay,key:'',parts:new Map()};tokenCache.set(token,old);}
+  const source=image.currentSrc||image.src,key=JSON.stringify([texture.url,source,rect.left,rect.top,rect.width,rect.height]);
+  if(key===old.key)return;
+  if(!old.texture){for(const part of old.parts.values())part.node.remove();old.parts.clear();old.background=null;old.source=null;old.textureUrl=null;old.texture=true;}
+  old.key=key;old.overlay.hidden=false;
+  if(old.textureUrl!==texture.url){old.textureUrl=texture.url;old.overlay.style.backgroundImage='url('+JSON.stringify(texture.url)+')';old.overlay.style.backgroundSize=texture.width+'px '+texture.height+'px';old.overlay.style.backgroundRepeat='no-repeat';}
+  if(old.source!==source){old.source=source;old.overlay.style.setProperty('--light-image','url('+JSON.stringify(source)+')');}
+  old.overlay.style.backgroundPosition=(-rect.left)+'px '+(-rect.top)+'px';
+  token.dataset.lit='true';lit.add(token);
+ }
  function applyToken(token,patches){
   if(!patches?.length){clearToken(token);return;}
   let old=tokenCache.get(token);
   const image=token.querySelector('.token__image');if(!image)return;
   if(!old){const overlay=document.createElement('span');overlay.className='token__illumination';overlay.setAttribute('aria-hidden','true');image.after(overlay);old={overlay,key:'',parts:new Map()};tokenCache.set(token,old);}
+  if(old.texture){old.texture=false;old.textureUrl=null;old.background=null;old.overlay.style.backgroundSize='';old.overlay.style.backgroundPosition='';old.overlay.style.backgroundRepeat='';}
   const url=image.currentSrc||image.src,key=JSON.stringify([url,patches]);
-  if(key===old.key)return;old.key=key;old.overlay.hidden=false;old.overlay.style.setProperty('--light-image','url('+JSON.stringify(url)+')');
+  if(key===old.key)return;old.key=key;old.source=url;old.overlay.hidden=false;old.overlay.style.setProperty('--light-image','url('+JSON.stringify(url)+')');
   const full=patches.filter(p=>!p.mask&&!p.clip),partial=patches.filter(p=>p.mask||p.clip);
   const bg=full.map(p=>p.gradient).join(',')||'none';
   if(old.background!==bg){old.background=bg;old.overlay.style.backgroundImage=bg;}
@@ -736,9 +840,9 @@ function create(o){
  }
  function render(time=0){
   frame=0;const scene=getScene(),items=scene?.lights||[],cell=o.cell();
-  if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey='';}
+  if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey='';textureState=null;shadowRenderer?.clear();}
   if(selected&&!current())closeEditor();
-  const key=JSON.stringify([cell,items]);
+  const key=JSON.stringify([sceneId,cell,items]);
   if(key!==lightingKey){lightingKey=key;activeLights=prepare(items,cell);
    const sceneLights=activeLights.filter(l=>l.illuminateScene),layers=sceneLights.filter(l=>l.type==='radial').map(l=>distanceGradient(l,fmt(l.x)+'px '+fmt(l.y)+'px',.60,true));
    background.style.backgroundImage=layers.join(',')||'none';background.hidden=!sceneLights.length;
@@ -755,19 +859,21 @@ function create(o){
   const shadowLights=activeLights.filter(castsShadows);
   if(shadowRenderer)workspace.dataset.dynamicShadows=String(shadowLights.length>0);
   if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();return;}
-  const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera();
+  const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera(),world=o.world();
+  const texture=optimized&&textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
+  const tokenLightKey=texture?'texture:'+texture.url:lightingKey;
   const all=o.tokens(),updates=[],shadowTokens=[];let moving=false,movingCount=0;
   for(const token of all){if(!token.isConnected||token.dataset.dead==='true'){tokenRenderCache.delete(token);updates.push([token,null]);continue;}
    const grid=o.tokenGrid(token),image=token.querySelector('.token__image');let rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
    const inMotion=token.classList.contains('token--moving')||token.classList.contains('token--remote-moving')||!!o.tokenMoving?.(token);
    if(inMotion){moving=true;movingCount++;const visual=o.visualTokenRect?.(token);if(visual)rect=visual;else if(!o.visualTokenRect){const r=token.getBoundingClientRect();rect={left:(r.left-bounds.left-camera.x)/scale,top:(r.top-bounds.top-camera.y)/scale,width:r.width/scale,height:r.height/scale};}}
    const imageKey=image?.currentSrc||image?.src,prev=tokenRenderCache.get(token);
-   if(!prev||prev.light!==lightingKey||prev.image!==imageKey||prev.left!==rect.left||prev.top!==rect.top||prev.width!==rect.width||prev.height!==rect.height){
-    updates.push([token,tokenLightLayers(activeLights,rect)]);tokenRenderCache.set(token,{light:lightingKey,image:imageKey,...rect});
+   if(!prev||prev.light!==tokenLightKey||prev.image!==imageKey||prev.left!==rect.left||prev.top!==rect.top||prev.width!==rect.width||prev.height!==rect.height){
+    if(texture)updates.push([token,texture,rect,image]);else updates.push([token,tokenLightLayers(activeLights,rect)]);tokenRenderCache.set(token,{light:tokenLightKey,image:imageKey,...rect});
    }
    shadowTokens.push({rect,image,moving:inMotion});
   }
-  for(const [token,value] of updates)applyToken(token,value);
+  for(const [token,value,rect,image] of updates){if(rect)applyTextureToken(token,value,rect,image);else applyToken(token,value);}
   for(const token of lit)if(!token.isConnected){clearToken(token);tokenRenderCache.delete(token);}
   // Keep a bounded offscreen surface during large formations and many lights.
   // Static scenes retain full resolution; while dragging or moving, adapt
@@ -775,16 +881,17 @@ function create(o){
   const interactive=moving||drag||aimDrag||softDrag,pairs=shadowTokens.length*shadowLights.length,coarse=o.lowPower?.()??false;
   // Keep the normal raster density stable when just a few tokens move;
   // this lets the first/last frame reuse cached stationary cast stamps.
-  const baseQuality=coarse?.72:1,work=(drag||aimDrag||softDrag)?pairs:movingCount*shadowLights.length;
+  const compatibility=coarse&&shadowRenderer?.mode?.()==='compatibility';
+  const baseQuality=coarse?(compatibility?.47:.62):1,work=(drag||aimDrag||softDrag)?pairs:movingCount*shadowLights.length;
   const budget=coarse?35:90,quality=interactive&&work>budget?clamp(baseQuality*Math.sqrt(budget/work),.38,baseQuality):baseQuality;
   // High-DPI tablet screens need fewer raster pixels, not less map detail.
-  const dpr=Math.min(root.devicePixelRatio||1,coarse?1.25:2);
+  const dpr=Math.min(root.devicePixelRatio||1,coarse?1:2);
   const beforeRender=root.performance?.now?.()??0;
-  shadowRenderer?.render(shadowLights,shadowTokens,shadowViewport(o.world(),bounds,camera,scale,dpr,quality),lightingKey,{cacheCasts:!(drag||aimDrag||softDrag)});
+  shadowRenderer?.render(shadowLights,shadowTokens,shadowViewport(world,bounds,camera,scale,dpr,quality),lightingKey,{cacheCasts:!(drag||aimDrag||softDrag),...(optimized?{texture:{key:JSON.stringify([lightingKey,world.width,world.height]),lights:activeLights,world}}:{})});
   const cost=(root.performance?.now?.()??beforeRender)-beforeRender;
   // Animation itself stays on the compositor. Lighting has its own adaptive
   // budget and catches up to the exact full-quality destination when idle.
-  motionInterval=Math.max(coarse?42:28,Math.min(120,Math.ceil(cost*1.75)),movingCount*shadowLights.length>100?65:0);
+  motionInterval=Math.max(coarse?(compatibility?50:32):28,Math.min(120,Math.ceil(cost*1.75)),movingCount*shadowLights.length>100?65:0);
   if(moving)scheduleMotion();
  }
  let motionInterval=33;
@@ -817,5 +924,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
  return {schedule,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,containedImageRect,createShadowRenderer,castsShadows,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

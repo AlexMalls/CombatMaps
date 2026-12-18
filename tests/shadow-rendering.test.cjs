@@ -122,3 +122,25 @@ test('Safari-compatible blur renders dynamic shadows without Canvas filter or of
   token.moving=true;token.rect.left=180;render([spec],'motion');assert.ok(px(260,151)[0]<220);
  }finally{global.document=previousDocument;}
 });
+
+test('mobile parallel projection atlas reuses one silhouette for many moving units while clipping and anchoring each cast',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,previousDocument=global.document;
+ global.document={createElement(){const c=createCanvas(300,150);c.style={};return c;}};
+ try{
+  const c=document.createElement('canvas'),r=Lighting.createShadowRenderer(c,()=>{},{reuseParallel:true});
+  const art=createCanvas(40,40),ctx=art.getContext('2d');ctx.fillStyle='#39f';ctx.fillRect(8,8,24,24);
+  const image=await loadImage(art.toBuffer('image/png')),tokens=[{image,rect:{left:100,top:80,width:40,height:40},moving:true},{image,rect:{left:100,top:160,width:40,height:40},moving:true}];
+  const spec={id:'a',type:'cylindrical',x:220,y:140,width:8,height:5,direction:0,softness:0,color:'#ffffff',intensity:100,enabled:true,shadowHeight:0,shadowDefinition:100};
+  const view=Lighting.shadowViewport({width:480,height:300},{width:480,height:300},{x:0,y:0},1,1),px=(x,y)=>[...c.getContext('2d').getImageData(x,y,1,1).data];
+  r.render(Lighting.prepare([spec],48),tokens,view,'one');
+  assert.equal(r.stats().templateBuilds,1);assert.equal(r.stats().templateHits,1);
+  assert.ok(px(155,111)[0]<100&&px(155,191)[0]<100);
+  assert.equal(px(118,100)[3],0);assert.equal(px(118,180)[3],0);assert.equal(px(440,111)[0],255);
+  tokens[0].rect.left+=48;tokens[1].rect.left+=48;
+  r.render(Lighting.prepare([spec],48),tokens,view,'one');
+  assert.equal(r.stats().templateBuilds,1);assert.equal(r.stats().templateHits,3);
+  assert.equal(px(168,111)[3],0);assert.ok(px(203,111)[0]<100&&px(203,191)[0]<100);
+  r.render(Lighting.prepare([{...spec,direction:90}],48),tokens,view,'rotation');
+  assert.equal(r.stats().templateBuilds,2);assert.ok(px(168,145)[0]<100);
+ }finally{global.document=previousDocument;}
+});

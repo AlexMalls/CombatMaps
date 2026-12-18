@@ -103,3 +103,12 @@
 .light-softness-handle[data-shape="cylindrical"]::before{width:12px;height:12px;border-radius:2px;border:2px solid currentColor;background:var(--color-popup)}
 .light-aim-handle[data-shape="cylindrical"]:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
 @media(max-width:600px){.lighting-dock__tools{overflow-x:auto}}
+
+
+/* Mobile: paint the decoded image at the actual token size. The intrinsic
+   artwork remains available for zoom; avoid a native-size transformed layer
+   and large drop-shadow filter for every stationary token on WebKit. */
+.workspace-layers[data-optimized-lighting="true"] .token__image{
+ left:0;top:0;width:100%;height:100%;object-fit:contain;transform:none;filter:drop-shadow(0 3px 3px rgb(0 0 0 / 50%));
+}
+.workspace-layers[data-optimized-lighting="true"][data-dynamic-shadows="true"] .token__image{filter:none}
