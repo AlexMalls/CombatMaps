@@ -210,6 +210,36 @@ function shadowWorldViewport(world,quality=.62,maxPixels=900000,maxSide=1536){
  const ratio=Math.min(quality,maxSide/Math.max(width,height),Math.sqrt(maxPixels/(width*height)));
  return {left:0,top:0,width,height,ratio,pixelWidth:Math.max(1,Math.ceil(width*ratio)),pixelHeight:Math.max(1,Math.ceil(height*ratio))};
 }
+// A second, padded world-space raster is requested only after the camera
+// settles. Its pixels follow screen magnification, not the size of the map.
+function shadowDetailViewport(world,bounds,camera,scale,dpr,base,coarse=false,compatibility=false,previous=null){
+ if(!base||!(scale>0&&bounds.width>0&&bounds.height>0))return null;
+ const x0=clamp(-camera.x/scale,0,world.width),y0=clamp(-camera.y/scale,0,world.height);
+ const x1=clamp((bounds.width-camera.x)/scale,0,world.width),y1=clamp((bounds.height-camera.y)/scale,0,world.height);
+ if(x1<=x0||y1<=y0)return null;
+ const px=(x1-x0)*.12,py=(y1-y0)*.12;
+ const left=Math.max(0,Math.floor(x0-px)),top=Math.max(0,Math.floor(y0-py));
+ const width=Math.min(world.width,Math.ceil(x1+px))-left,height=Math.min(world.height,Math.ceil(y1+py))-top;
+ const maxPixels=coarse?(compatibility?850000:1500000):(compatibility?1700000:3200000),maxSide=coarse?1800:2560;
+ const desired=Math.min(scale*Math.min(dpr||1,coarse?1.5:2),coarse?6:8,maxSide/Math.max(width,height),Math.sqrt(maxPixels/(width*height)));
+ const ratio=Math.floor(desired*16)/16;
+ if(ratio<base.ratio*1.25)return null;
+ const maskLimit=coarse?512:768;
+ if(previous&&previous.maskLimit===maskLimit&&previous.left+previous.width<=world.width&&previous.top+previous.height<=world.height&&previous.left<=x0&&previous.top<=y0&&previous.left+previous.width>=x1&&previous.top+previous.height>=y1&&previous.ratio>=ratio*.88&&previous.ratio<=ratio*1.5)return previous;
+ return {left,top,width,height,ratio,pixelWidth:Math.ceil(width*ratio),pixelHeight:Math.ceil(height*ratio),maskLimit};
+}
+function shadowIntersects(rect,view,margin=0){return rect.left+rect.width+margin>=view.left&&rect.top+rect.height+margin>=view.top&&rect.left-margin<=view.left+view.width&&rect.top-margin<=view.top+view.height;}
+// Retain a caster outside the camera when its projected shadow might enter
+// it. This same conservative test is used by the rasterizer before decoding.
+function detailShadowTokens(lights,tokens,view){
+ if(!view)return [];
+ return tokens.filter(({rect,image})=>{
+  if(!image?.naturalWidth||!image.naturalHeight)return false;
+  const fit=containedImageRect(rect,image);
+  if(shadowIntersects(fit,view))return true;
+  return lights.some(l=>{const p=shadowProjection(l,fit);return p&&shadowIntersects(fit,view,p.length*1.7+Math.max(fit.width,fit.height)+p.blur*3+2);});
+ });
+}
 function containedImageRect(rect,image){
  const fit=Math.min(rect.width/image.naturalWidth,rect.height/image.naturalHeight),width=image.naturalWidth*fit,height=image.naturalHeight*fit;
  return {left:rect.left+(rect.width-width)/2,top:rect.top+(rect.height-height)/2,width,height};
@@ -231,7 +261,7 @@ function convertShadowAlpha(context,width,height){
   context.putImageData(frame,0,0);return true;
  }catch{return false;} // A cross-origin Safari fallback may be tainted.
 }
-function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.createElement('canvas'),cacheBytes=16*1024*1024,reuseParallel=false,normalBlend=false}={}){
+function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.createElement('canvas'),cacheBytes=16*1024*1024,reuseParallel=false,normalBlend=false,maskLimit=256,maxSprites=96,maxAnimatedSprites=32}={}){
  const context=canvas.getContext('2d',{alpha:true}),stamp=makeCanvas(),scratch=stamp.getContext('2d'),coverage=makeCanvas(),coverageContext=coverage.getContext('2d'),cast=makeCanvas(),castContext=cast.getContext('2d'),sprites=new Map(),animatedSprites=new Map(),staticBase=makeCanvas(),staticContext=staticBase.getContext('2d'),staticBlockers=makeCanvas(),blockerContext=staticBlockers.getContext('2d');
  const castCache=new Map(),CAST_CACHE_BYTES=cacheBytes,templates=new Map(),TEMPLATE_BYTES=4*1024*1024;let castCacheBytes=0,castCacheScope='',templateBytes=0,templateBuilds=0,templateHits=0;
  let renderedKey='',staticKey='',staticDrawn=false,spriteRevision=0,lastStats={staticRebuilt:false,staticCasters:0,movingCasters:0};
@@ -262,8 +292,8 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   scratch.globalCompositeOperation='lighter';
   for(let i=0;i<5;i++){scratch.globalAlpha=opacity*weights[i];scratch.drawImage(coverage,0,0,w,h,0,(i-2)*blur,w,h);}
  }
- function buildMask(image){
-  const mask=makeCanvas(),ratio=Math.min(1,256/Math.max(image.naturalWidth,image.naturalHeight));
+ function buildMask(image,limit=maskLimit){
+  const mask=makeCanvas(),available=image.bitmap?Math.max(image.bitmap.width,image.bitmap.height):Infinity,ratio=Math.min(1,limit/Math.max(image.naturalWidth,image.naturalHeight),available/Math.max(image.naturalWidth,image.naturalHeight));
   mask.width=Math.max(1,Math.round(image.naturalWidth*ratio));mask.height=Math.max(1,Math.round(image.naturalHeight*ratio));
   const ctx=mask.getContext('2d');if(!ctx)return null;
   try{ctx.drawImage(image.bitmap||image,0,0,mask.width,mask.height);}catch{return null;}
@@ -276,11 +306,14 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   if(contacts.length===1){const c=contacts[0];return [{...c,referenceHeight:Math.max(.04,c.fy-c.hy),left:0,top:0,right:1,bottom:1,mask}];}
   // Partition the original alpha into the nearest body axis. This works even
   // for overlapping figures and for a tainted (cross-origin) source canvas.
-  const groups=contacts.map(c=>({...c,left:w,top:h,right:0,bottom:0})),labels=new Uint8Array(w*h);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const groups=contacts.map(c=>({...c,left:w,top:h,right:0,bottom:0})),partitionScale=Math.min(1,256/Math.max(w,h)),pw=Math.max(1,Math.round(w*partitionScale)),ph=Math.max(1,Math.round(h*partitionScale)),labels=new Uint8Array(pw*ph);
+  for(let y=0;y<ph;y++)for(let x=0;x<pw;x++){
    let best=Infinity,index=0;
-   for(let i=0;i<groups.length;i++){const v=pointSegmentDistance((x+.5)/w,(y+.5)/h,groups[i]);if(v<best){best=v;index=i;}}
-   labels[y*w+x]=index;const g=groups[index];g.left=Math.min(g.left,x);g.top=Math.min(g.top,y);g.right=Math.max(g.right,x+1);g.bottom=Math.max(g.bottom,y+1);
+   for(let i=0;i<groups.length;i++){const v=pointSegmentDistance((x+.5)/pw,(y+.5)/ph,groups[i]);if(v<best){best=v;index=i;}}
+   labels[y*pw+x]=index;
+  }
+  const labelAt=(x,y)=>labels[Math.min(ph-1,Math.floor(y*ph/h))*pw+Math.min(pw-1,Math.floor(x*pw/w))];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const g=groups[labelAt(x,y)];g.left=Math.min(g.left,x);g.top=Math.min(g.top,y);g.right=Math.max(g.right,x+1);g.bottom=Math.max(g.bottom,y+1);
   }
   // Individual figures retain physical scale relative to the full formation.
   const referenceHeight=1;
@@ -288,12 +321,23 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
    g.bottom=Math.min(g.bottom,Math.ceil(g.fy*h));
    const width=g.right-g.left,height=g.bottom-g.top;if(width<=0||height<=0)return null;
    const part=makeCanvas();part.width=width;part.height=height;const ctx=part.getContext('2d');if(!ctx)throw Error('Memória de sombra indisponível');const pixels=ctx.createImageData(width,height);
-   for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(labels[(y+g.top)*w+x+g.left]===i)pixels.data[(y*width+x)*4+3]=255;
+   for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(labelAt(x+g.left,y+g.top)===i)pixels.data[(y*width+x)*4+3]=255;
    ctx.putImageData(pixels,0,0);ctx.globalCompositeOperation='destination-in';ctx.drawImage(mask,-g.left,-g.top);
    return {fx:g.fx,fy:g.fy,hx:g.hx,hy:g.hy,referenceHeight,left:g.left/w,top:g.top/h,right:g.right/w,bottom:g.bottom/h,mask:part};
   }).filter(Boolean);
  }
- function contactsFor(mask){try{return alphaContacts(mask.getContext('2d').getImageData(0,0,mask.width,mask.height).data,mask.width,mask.height);}catch{return null;}}
+ function contactsFor(mask){
+  let reduced=mask;try{
+   if(Math.max(mask.width,mask.height)>256){const ratio=256/Math.max(mask.width,mask.height);reduced=makeCanvas();reduced.width=Math.max(1,Math.round(mask.width*ratio));reduced.height=Math.max(1,Math.round(mask.height*ratio));reduced.getContext('2d').drawImage(mask,0,0,reduced.width,reduced.height);}
+   return alphaContacts(reduced.getContext('2d').getImageData(0,0,reduced.width,reduced.height).data,reduced.width,reduced.height);
+  }catch{return null;}finally{if(reduced!==mask)reduced.width=reduced.height=1;}
+ }
+ function evictSprite(cache,max){
+  if(cache.size<=max)return;const key=cache.keys().next().value,value=cache.get(key);cache.delete(key);
+  // High-resolution masks occupy substantially more memory than overview
+  // masks; release evicted backing stores instead of waiting for Safari GC.
+  if(maskLimit>256&&value){for(const layer of new Set([value.mask,...value.parts.map(p=>p.mask)]))layer.width=layer.height=1;}
+ }
  function silhouette(image){
   const src=image.currentSrc||image.src;if(!image.complete||!image.naturalWidth||!image.naturalHeight)return null;
   const key=JSON.stringify([src,image.naturalWidth,image.naturalHeight]);
@@ -301,12 +345,12 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
    const frameKey=JSON.stringify([key,image.frameId]);if(animatedSprites.has(frameKey)){const value=animatedSprites.get(frameKey);animatedSprites.delete(frameKey);animatedSprites.set(frameKey,value);return value;}
    const base=silhouette(image.baseImage),mask=buildMask(image);if(!mask||!base)return base;
    const value={mask,parts:partsFor(mask,base.parts.map(({hx,hy,fx,fy})=>({hx,hy,fx,fy})))};
-   animatedSprites.set(frameKey,value);if(animatedSprites.size>32)animatedSprites.delete(animatedSprites.keys().next().value);return value;
+   animatedSprites.set(frameKey,value);evictSprite(animatedSprites,maxAnimatedSprites);return value;
   }
   if(sprites.has(key)){const value=sprites.get(key);sprites.delete(key);sprites.set(key,value);return value;}
   const mask=buildMask(image);if(!mask)return null;
   const known=formationContacts(src),contacts=known||contactsFor(mask),value={mask,parts:partsFor(mask,contacts)};
-  sprites.set(key,value);if(sprites.size>96)sprites.delete(sprites.keys().next().value);
+  sprites.set(key,value);evictSprite(sprites,maxSprites);
   // A displayed CDN image may not have been CORS-loaded. Do not change the
   // visible token: request one anonymous copy solely to infer alpha contacts.
   if(!known&&!contacts&&typeof src==='string'&&typeof root.Image==='function'){
@@ -701,7 +745,7 @@ function editorLinkEndpoints(anchor,position,width,height,markerRadius=18){
 }
 function create(o){
  const {dock,tool,list,palette,focalPalette,cylindricalPalette,editor,markers,background,workspace,viewport}=o;
- let textureState=null;
+ let textureState=null,detailView=null,baseShadowView=null,detailTimer=0,cameraGesturing=false;
  // Both platforms use the cached world renderer. Only memory/resolution
  // budgets and the mobile image CSS differ, not the rendering architecture.
  const lowPower=!!o.lowPower?.();
@@ -712,8 +756,10 @@ function create(o){
   const draw=lowPower?undefined:(target,spec)=>root.CombatCameraRaster.renderTokenRaster(target,spec,{maxPixels:3000000,maxSide:2560,pixelRatio:Math.min(root.devicePixelRatio||1,1.5)});
   return root.CombatCameraRaster.create({canvas,draw,onVisibility:visible=>{workspace.dataset.cameraRaster=String(visible);}});
  })():null;
+ const detailCanvas=o.detailShadowCanvas;
+ const detailFallback=view=>detailCanvas?createShadowRenderer(detailCanvas,schedule,{cacheBytes:lowPower?4*1024*1024:8*1024*1024,reuseParallel:true,normalBlend:true,maskLimit:view.maskLimit,maxSprites:lowPower?8:16,maxAnimatedSprites:12}):null;
  const fallback=()=>createShadowRenderer(o.shadowCanvas,schedule,{cacheBytes:lowPower?6*1024*1024:16*1024*1024,reuseParallel:true,normalBlend:true});
- const shadowRenderer=o.shadowCanvas?(root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,fallback,onAnimationChange:schedule,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
+ const shadowRenderer=o.shadowCanvas?(root.CombatLightingWorker?root.CombatLightingWorker.create({canvas:o.shadowCanvas,detailCanvas,detailFallback,fallback,onAnimationChange:schedule,onTexture:t=>{textureState=t;schedule();},onStatus:mode=>{workspace.dataset.shadowEngine=mode;}}):fallback()):null;
  const by=id=>editor.querySelector('#'+id),color=by('light-color'),intensity=by('light-intensity'),intensityNumber=by('light-intensity-number'),radius=by('light-radius'),radiusNumber=by('light-radius-number'),enabled=by('light-enabled'),illuminateScene=by('light-scene'),dynamicDistance=by('light-distance-dynamic'),title=by('light-name'),focalControls=by('light-focal-controls'),aperture=by('light-aperture'),apertureNumber=by('light-aperture-number'),direction=by('light-direction'),directionNumber=by('light-direction-number'),softness=by('light-softness'),softnessNumber=by('light-softness-number');
  const rectangleControls=by('light-rectangle-controls'),rectangleWidth=by('light-rectangle-width'),rectangleWidthNumber=by('light-rectangle-width-number'),rectangleHeight=by('light-rectangle-height'),rectangleHeightNumber=by('light-rectangle-height-number'),radiusControls=by('light-radius-controls'),apertureControls=by('light-aperture-controls'),distanceControls=by('light-distance-controls'),shadowDynamicControls=by('light-shadow-dynamic-controls');
  const shadowStatic=by('light-shadow-static'),shadowEnabled=by('light-shadow-enabled'),shadowIntensity=by('light-shadow-intensity'),shadowIntensityNumber=by('light-shadow-intensity-number'),shadowHeight=by('light-shadow-height'),shadowHeightNumber=by('light-shadow-height-number'),shadowDynamic=by('light-shadow-dynamic'),shadowDefinition=by('light-shadow-definition'),shadowDefinitionNumber=by('light-shadow-definition-number');
@@ -938,7 +984,7 @@ function create(o){
  }
  function render(time=0){
   frame=0;const scene=getScene(),items=scene?.lights||[],cell=o.cell();
-  if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey=visualKey=shadowKey='';textureState=null;shadowRenderer?.clear();}
+  if(scene?.id!==sceneId){sceneId=scene?.id;if(!current())closeEditor();markerKey=listKey=lightingKey=visualKey=shadowKey='';textureState=null;detailView=baseShadowView=null;shadowRenderer?.clear();}
   if(selected&&!current())closeEditor();
   const key=JSON.stringify([sceneId,cell,items]);
   if(key!==lightingKey){lightingKey=key;activeLights=prepare(items,cell);
@@ -959,7 +1005,7 @@ function create(o){
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
   renderMarkers(items);renderAim();if(!editor.hidden)positionEditor();
   if(shadowRenderer)workspace.dataset.dynamicShadows=String(shadowLights.length>0);
-  if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();cameraRaster?.request(null);return;}
+  if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();detailView=baseShadowView=null;cameraRaster?.request(null);return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera(),world=o.world();
   const texture=visualLights.length&&textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
   const tokenLightKey=texture?'texture:'+texture.url:visualKey;
@@ -990,6 +1036,10 @@ function create(o){
   const beforeRender=root.performance?.now?.()??0;
   const maxShadowPixels=coarse?(compatibility?600000:900000):(compatibility||interactive&&work>budget?1500000:3000000);
   const view=shadowWorldViewport(world,quality*dpr,maxShadowPixels,coarse?1536:2560);
+  if(baseShadowView&&view&&(baseShadowView.width!==view.width||baseShadowView.height!==view.height)){detailView=null;shadowRenderer?.setDetailView?.(null);}
+  baseShadowView=shadowLights.length?view:null;
+  if(!baseShadowView){detailView=null;shadowRenderer?.setDetailView?.(null);}
+  else if(!cameraGesturing&&!detailTimer&&!detailView)queueDetail();
   const textureSpec={key:JSON.stringify([visualKey,world.width,world.height]),lights:visualLights,world,maxPixels:coarse?600000:2000000,maxSide:coarse?1200:2048};
   shadowRenderer?.render(shadowLights,shadowTokens,view,shadowKey,{cacheCasts:!(drag||aimDrag||softDrag),texture:textureSpec});
   const cost=(root.performance?.now?.()??beforeRender)-beforeRender;
@@ -1002,10 +1052,25 @@ function create(o){
  let motionInterval=33;
  function schedule(){cameraRaster?.suspend();if(frame&&!motionFrame)return;if(frame)cancelAnimationFrame(frame);motionFrame=false;frame=requestAnimationFrame(render);}
  function scheduleMotion(){if(!frame){motionFrame=true;frame=requestAnimationFrame(time=>{frame=0;motionFrame=false;if(time-lastMotion<motionInterval){scheduleMotion();return;}lastMotion=time;render(time);});}}
- // Camera-only changes are composited with the existing world raster. Keep
- // screen-space editing handles aligned, but never scan tokens or queue a
- // lighting frame just because the map has been panned or magnified.
+ // Camera gestures reuse the existing overview raster. After settling,
+ // request just the padded detail region without rescanning DOM tokens.
+ function queueDetail(){
+  if(!detailCanvas||!shadowRenderer?.setDetailView||!baseShadowView||cameraGesturing)return;
+  if(detailTimer)clearTimeout(detailTimer);
+  detailTimer=setTimeout(()=>{
+   detailTimer=0;if(cameraGesturing||!baseShadowView)return;
+   const world=o.world(),bounds=viewport.getBoundingClientRect(),coarse=!!o.lowPower?.(),compatibility=shadowRenderer.mode?.()==='compatibility';
+   detailView=shadowDetailViewport(world,bounds,o.camera(),o.scale(),root.devicePixelRatio||1,baseShadowView,coarse,compatibility,detailView);
+   shadowRenderer.setDetailView(detailView);
+  },160);
+ }
+ function setCameraGesture(active){
+  cameraGesturing=!!active;cameraRaster?.setActive(active);shadowRenderer?.setDetailGesture?.(active);
+  if(detailTimer){clearTimeout(detailTimer);detailTimer=0;}
+  if(!active)queueDetail();
+ }
  function cameraChanged(){
+  if(typeof queueDetail==='function'&&!cameraGesturing){shadowRenderer?.checkDetailCoverage?.(o.world(),viewport.getBoundingClientRect(),o.camera(),o.scale());queueDetail();}
   if(dock.dataset.open==='true'&&canEdit()){renderMarkers(lights());renderAim();}
   if(!editor.hidden)positionEditor();
  }
@@ -1035,7 +1100,7 @@ function create(o){
  by('light-remove').addEventListener('click',()=>{if(!canEdit()||!current())return;const scene=getScene();scene.lights=scene.lights.filter(l=>l.id!==selected);editorPositions.delete(editorPositionKey());closeEditor();schedule();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&canEdit()&&(selected||dockSwitch.requested('lights'))){if(selected){closeEditor();markerKey=listKey='';schedule();}else dockSwitch.request('lights',false);e.preventDefault();e.stopImmediatePropagation();}},true);
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
- return {schedule,cameraChanged,setCameraGesture:active=>cameraRaster?.setActive(active),refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
+ return {schedule,cameraChanged,setCameraGesture,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,staticShadows,getShadowIntensity,effectRenderKeys,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,shadowViewport,shadowWorldViewport,shadowDetailViewport,detailShadowTokens,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,staticShadows,getShadowIntensity,effectRenderKeys,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

@@ -35,7 +35,14 @@ function standalone(frame){
  }
  b.set(payload,12+extra);return new Blob([b],{type:'image/webp'});
 }
-const dimensions=(w,h)=>{const s=Math.min(1,MAX_SIDE/Math.max(w,h));return {width:Math.max(1,Math.round(w*s)),height:Math.max(1,Math.round(h*s))};};
+const dimensions=(w,h,maxSide=MAX_SIDE)=>{const s=Math.min(1,maxSide/Math.max(w,h));return {width:Math.max(1,Math.round(w*s)),height:Math.max(1,Math.round(h*s))};};
+function samplePixels(canvas,makeCanvas,packed=false){
+ if(!packed)return {canvas:capture(canvas,makeCanvas)};
+ const {width,height}=canvas,rgba=canvas.getContext('2d').getImageData(0,0,width,height).data,alpha=new Uint8Array(width*height);
+ for(let i=0;i<alpha.length;i++)alpha[i]=rgba[i*4+3];
+ return {alpha,width,height};
+}
+function releaseSample(sample){if(sample.canvas)sample.canvas.width=sample.canvas.height=1;sample.alpha=null;}
 function capture(canvas,makeCanvas){
  const copy=makeCanvas(canvas.width,canvas.height),ctx=copy.getContext('2d');ctx.drawImage(canvas,0,0);
  ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000';ctx.fillRect(0,0,copy.width,copy.height);return copy;
@@ -49,8 +56,8 @@ async function bitmapFor(blob,w,h){
  try{return await new Promise((resolve,reject)=>{const image=new root.Image();image.onload=()=>resolve(image);image.onerror=reject;image.src=url;});}finally{root.URL.revokeObjectURL(url);}
 }
 const yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0));
-async function decodeWebP(parsed,{makeCanvas,decodeBitmap=bitmapFor,yieldFrame=yieldTask,isCancelled=()=>false}){
- const {width,height,frames,loops}=parsed,size=dimensions(width,height),canvas=makeCanvas(size.width,size.height),ctx=canvas.getContext('2d');
+async function decodeWebP(parsed,{makeCanvas,decodeBitmap=bitmapFor,yieldFrame=yieldTask,isCancelled=()=>false,maxSide=MAX_SIDE,packed=false}){
+ const {width,height,frames,loops}=parsed,size=dimensions(width,height,maxSide),canvas=makeCanvas(size.width,size.height),ctx=canvas.getContext('2d',{willReadFrequently:packed});
  const sx=size.width/width,sy=size.height/height,total=frames.reduce((n,f)=>n+f.ms,0),interval=Math.max(85,total/MAX_SAMPLES),samples=[];let elapsed=0,next=0,previous;
  try{
   for(let i=0;i<frames.length;i++){
@@ -61,15 +68,15 @@ async function decodeWebP(parsed,{makeCanvas,decodeBitmap=bitmapFor,yieldFrame=y
    const bitmap=await decodeBitmap(standalone(f),Math.max(1,Math.round(f.w*sx)),Math.max(1,Math.round(f.h*sy)));
    try{ctx.drawImage(bitmap,f.x*sx,f.y*sy,f.w*sx,f.h*sy);}finally{bitmap.close?.();}
    if(i===0||next<elapsed+f.ms||i===frames.length-1){
-    if(samples.length>=MAX_SAMPLES+1){samples.pop().canvas.width=1;}
-    samples.push({time:elapsed,id:i,canvas:capture(canvas,makeCanvas)});while(next<elapsed+f.ms)next+=interval;
+    if(samples.length>=MAX_SAMPLES+1){releaseSample(samples.pop());}
+    samples.push({time:elapsed,id:i,...samplePixels(canvas,makeCanvas,packed)});while(next<elapsed+f.ms)next+=interval;
    }
    elapsed+=f.ms;previous=f;if(i%4===3)await yieldFrame();
   }
   return {samples,total,loops};
- }catch(e){for(const s of samples)s.canvas.width=s.canvas.height=1;throw e;}finally{canvas.width=canvas.height=1;}
+ }catch(e){for(const s of samples)releaseSample(s);throw e;}finally{canvas.width=canvas.height=1;}
 }
-async function decodeOther(blob,{makeCanvas,isCancelled=()=>false}){
+async function decodeOther(blob,{makeCanvas,isCancelled=()=>false,maxSide=MAX_SIDE,packed=false}){
  if(typeof root.ImageDecoder!=='function'||!blob.type||!await root.ImageDecoder.isTypeSupported(blob.type))return null;
  const decoder=new root.ImageDecoder({data:await blob.arrayBuffer(),type:blob.type,preferAnimation:true}),samples=[];let total=0,next=0;
  try{
@@ -80,7 +87,7 @@ async function decodeOther(blob,{makeCanvas,isCancelled=()=>false}){
    const {image}=await decoder.decode({frameIndex:i});
    try{const ms=duration((image.duration??100000)/1000);
     if(i===0||i%stride===0&&total>=next||i===track.frameCount-1){
-     const size=dimensions(image.displayWidth,image.displayHeight),canvas=makeCanvas(size.width,size.height),ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,size.width,size.height);ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000';ctx.fillRect(0,0,size.width,size.height);samples.push({time:total,id:i,canvas});next=total+85;
+     const size=dimensions(image.displayWidth,image.displayHeight,maxSide),canvas=makeCanvas(size.width,size.height),ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,size.width,size.height);ctx.globalCompositeOperation='source-in';ctx.fillStyle='#000';ctx.fillRect(0,0,size.width,size.height);samples.push({time:total,id:i,...(packed?samplePixels(canvas,makeCanvas,true):{canvas})});if(packed)canvas.width=canvas.height=1;next=total+85;
     }
     total+=ms;
    }finally{image.close();}
@@ -88,7 +95,7 @@ async function decodeOther(blob,{makeCanvas,isCancelled=()=>false}){
   }
   const loops=track.repetitionCount===Infinity?0:Math.max(1,(track.repetitionCount||0)+1);
   return {samples,total,loops};
- }catch(e){for(const s of samples)s.canvas.width=s.canvas.height=1;throw e;}finally{decoder.close();}
+ }catch(e){for(const s of samples)releaseSample(s);throw e;}finally{decoder.close();}
 }
 function selectFrame(animation,elapsed){
  if(!animation?.samples?.length)return null;
@@ -97,9 +104,9 @@ function selectFrame(animation,elapsed){
  let lo=0,hi=samples.length-1;while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(samples[mid].time<=t)lo=mid;else hi=mid-1;}
  return samples[lo];
 }
-function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):document.createElement('canvas');c.width=w;c.height=h;return c;},fetchBlob=async src=>{const r=await fetch(src,{mode:'cors',credentials:'same-origin'});if(!r.ok)throw Error('Mídia indisponível');return r.blob();},onStatus=()=>{},concurrency=2}={}){
+function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?new OffscreenCanvas(w,h):document.createElement('canvas');c.width=w;c.height=h;return c;},fetchBlob=async src=>{const r=await fetch(src,{mode:'cors',credentials:'same-origin'});if(!r.ok)throw Error('Mídia indisponível');return r.blob();},onStatus=()=>{},concurrency=2,maxSide=MAX_SIDE,maxAssets=MAX_ASSETS,packed=false}={}){
  const entries=new Map();let serial=0,active=new Set(),running=0;
- function dispose(e){e.cancelled=true;for(const s of e.animation?.samples||[])s.canvas.width=s.canvas.height=1;}
+ function dispose(e){e.cancelled=true;for(const s of e.animation?.samples||[])releaseSample(s);if(e.display)e.display.width=e.display.height=1;}
  function retain(sources){
   active=new Set(sources.filter(candidate));
   for(const [src,e] of entries)if(!active.has(src)&&(e.status==='queued'||e.status==='loading'||e.status==='deferred')){dispose(e);entries.delete(src);}
@@ -109,7 +116,7 @@ function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?
   for(const [src,e] of entries){
    if(running>=concurrency)break;if(e.status!=='queued')continue;
    const used=[...entries.values()].filter(v=>v.status==='animated'||v.status==='loading').length;
-   if(used>=MAX_ASSETS){
+   if(used>=maxAssets){
     const idle=[...entries].find(([key,v])=>v.status==='animated'&&!active.has(key));
     if(idle){dispose(idle[1]);entries.delete(idle[0]);}
     else if(running){break;}
@@ -119,11 +126,11 @@ function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?
    // Decode a maximum of two distinct assets concurrently.
    Promise.resolve().then(async()=>{
     const blob=await fetchBlob(src),buffer=await blob.arrayBuffer();if(e.cancelled)return null;
-    const parsed=parseWebP(buffer),options={makeCanvas,isCancelled:()=>e.cancelled};
+    const parsed=parseWebP(buffer),options={makeCanvas,isCancelled:()=>e.cancelled,maxSide,packed};
     if(parsed)return decodeWebP(parsed,options);
     if(str(new Uint8Array(buffer),0,4)==='RIFF')return null;
     return decodeOther(blob,options);
-   }).then(animation=>{if(e.cancelled){for(const s of animation?.samples||[])s.canvas.width=s.canvas.height=1;return;}e.animation=animation;e.status=animation?.samples.length>1?'animated':'static';onStatus(src,e.status);},()=>{if(!e.cancelled){e.status='static';onStatus(src,e.status);}}).finally(()=>{running--;pump();});
+   }).then(animation=>{if(e.cancelled){for(const s of animation?.samples||[])releaseSample(s);return;}e.animation=animation;e.status=animation?.samples.length>1?'animated':'static';onStatus(src,e.status);},()=>{if(!e.cancelled){e.status='static';onStatus(src,e.status);}}).finally(()=>{running--;pump();});
   }
  }
  function request(src){
@@ -137,7 +144,14 @@ function create({makeCanvas=(w,h)=>{const c=typeof OffscreenCanvas==='function'?
  function frame(image,elapsed){
   const e=request(sourceOf(image));if(e?.status!=='animated')return null;
   const f=selectFrame(e.animation,elapsed);if(!f)return null;
-  return {src:sourceOf(image),naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight,complete:true,bitmap:f.canvas,frameId:e.id+':'+f.id,baseImage:image};
+  let bitmap=f.canvas;
+  if(!bitmap&&f.alpha){
+   if(!e.display){e.display=makeCanvas(f.width,f.height);e.displayId=null;}
+   if(e.displayId!==f.id){const ctx=e.display.getContext('2d'),pixels=ctx.createImageData(f.width,f.height);for(let i=0;i<f.alpha.length;i++)pixels.data[i*4+3]=f.alpha[i];ctx.putImageData(pixels,0,0);e.displayId=f.id;}
+   bitmap=e.display;
+  }
+  if(!bitmap)return null;
+  return {src:sourceOf(image),naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight,complete:true,bitmap,frameId:(packed?'high:':'low:')+e.id+':'+f.id,baseImage:image};
  }
  return {frame,retain,status:src=>entries.get(src)?.status,clear(){for(const e of entries.values())dispose(e);entries.clear();}};
 }

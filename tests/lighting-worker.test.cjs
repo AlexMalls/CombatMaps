@@ -119,3 +119,72 @@ test('only opt-in animated assets schedule new worker frames; switching back to 
   render(true);h.frame(h.messages[3]);assert.equal(h.timers.size,0);
  }finally{global.CombatAnimatedShadows=previous;Date.now=clock;}
 });
+
+test('zoom detail is padded, resolution-adaptive, reusable, and bounded by the device budget',()=>{
+ const world={width:3200,height:2000},bounds={width:1024,height:768},base=L.shadowWorldViewport(world,.62,900000,1536);
+ assert.equal(L.shadowDetailViewport(world,bounds,{x:0,y:0},.3,1,base,true),null);
+ const camera={x:-1800,y:-1200},detail=L.shadowDetailViewport(world,bounds,camera,3,2,base,true);
+ assert.ok(detail.ratio>base.ratio*3);assert.ok(detail.width<world.width/3);assert.ok(detail.height<world.height/3);
+ assert.ok(detail.left<600&&detail.top<400);assert.ok(detail.pixelWidth*detail.pixelHeight<1504000);assert.equal(detail.maskLimit,512);
+ const near=L.shadowDetailViewport(world,bounds,{x:camera.x-12,y:camera.y-12},3,2,base,true,false,detail);
+ assert.strictEqual(near,detail);
+ const far=L.shadowDetailViewport(world,bounds,{x:-6500,y:-3000},3,2,base,true,false,detail);
+ assert.notStrictEqual(far,detail);assert.ok(far.left>detail.left);
+ const desktop=L.shadowDetailViewport(world,bounds,camera,6,2,base,false);
+ assert.equal(desktop.maskLimit,768);assert.ok(desktop.pixelWidth*desktop.pixelHeight<3205000);
+});
+
+test('detail culling includes offscreen long casts, visible blockers, and excludes distant formations',()=>{
+ const image={naturalWidth:48,naturalHeight:48,complete:true,src:'https://example.test/a.png'};
+ const token=(left,top)=>({rect:{left,top,width:48,height:48},image});
+ const visible=token(280,140),longCast=token(80,140),far=token(1200,900);
+ const lights=L.prepare([light({type:'cylindrical',x:350,y:180,width:35,height:15,direction:0,softness:0,shadowHeight:0})],48);
+ const view={left:260,top:100,width:200,height:200,ratio:3,pixelWidth:600,pixelHeight:600};
+ assert.deepEqual(L.detailShadowTokens(lights,[visible,longCast,far],view),[visible,longCast]);
+ assert.deepEqual(L.detailShadowTokens([], [visible,longCast,far],view),[visible]);
+});
+
+test('detail replaces rather than darkens the overview, and gestures reuse both cached layers',()=>{
+ const jobs=[],draws=[],worker={postMessage:m=>jobs.push(m),terminate(){}},ctx={setTransform(){},clearRect(){},drawImage(b){draws.push(b);}};
+ const canvas={hidden:true,style:{},getContext:()=>ctx},detailCanvas={hidden:true,style:{},getContext:()=>ctx};
+ const r=Client.create({canvas,detailCanvas,workerFactory:()=>worker,fallback:()=>({render(){},clear(){}}),setTimer:()=>1,clearTimer(){}});
+ const send=data=>worker.onmessage({data});send({type:'ready'});
+ const world={width:1920,height:1080},base=L.shadowWorldViewport(world),detail=L.shadowDetailViewport(world,{width:700,height:500},{x:-400,y:-300},2,2,base,false);
+ const image={complete:true,src:'https://example.test/sprite.png',naturalWidth:40,naturalHeight:40},token={rect:{left:200,top:150,width:40,height:40},image};
+ const lights=L.prepare([light()],48);r.render(lights,[token],base,'scene');
+ const bitmap=()=>({close(){}});
+ send({type:'frame',id:jobs[0].id,epoch:0,view:base,bitmap:bitmap(),hidden:false});
+ assert.equal(canvas.hidden,false);assert.equal(detailCanvas.hidden,true);
+ r.setDetailView(detail);assert.equal(jobs.length,2);assert.deepEqual(jobs[1].detailView,detail);
+ send({type:'frame',id:jobs[1].id,epoch:0,unchanged:true,detail:{view:detail,bitmap:bitmap(),hidden:false}});
+ assert.equal(canvas.style.visibility,'hidden');assert.equal(detailCanvas.hidden,false);
+ r.setDetailGesture(true);assert.equal(canvas.style.visibility,'');assert.equal(detailCanvas.hidden,true);
+ for(let i=0;i<100;i++)r.checkDetailCoverage(world,{width:700,height:500},{x:-400-i,y:-300},2);
+ assert.equal(jobs.length,2);
+ r.setDetailGesture(false);r.setDetailView(detail);assert.equal(jobs.length,2);assert.equal(detailCanvas.hidden,false);
+ r.setDetailGesture(true);token.rect={...token.rect,left:250};r.render(lights,[token],base,'scene');
+ assert.equal(jobs.length,3);assert.equal(jobs[2].detailView,undefined);
+ send({type:'frame',id:jobs[2].id,epoch:0,view:base,bitmap:bitmap(),hidden:false});
+ r.setDetailGesture(false);r.setDetailView(detail);assert.equal(jobs.length,4);assert.equal(detailCanvas.hidden,true);assert.equal(jobs[3].forceDetail,true);
+ send({type:'frame',id:jobs[3].id,epoch:0,unchanged:true,detail:{view:detail,hidden:true}});
+ // Empty detail area also supersedes any low-res shadow there.
+ assert.equal(canvas.style.visibility,'hidden');assert.equal(detailCanvas.hidden,true);
+ r.setDetailView(null);assert.equal(canvas.style.visibility,'');assert.equal(detailCanvas.hidden,true);
+});
+
+test('worker only decodes high-resolution artwork for visible detail candidates',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,art=createCanvas(32,32);art.getContext('2d').fillRect(5,5,22,22);
+ const bytes=art.toBuffer('image/png'),messages=[],fetches=[],sizes=[];
+ const OffscreenCanvas=function(w,h){const c=createCanvas(w,h);c.convertToBlob=async()=>new Blob([c.toBuffer('image/png')]);c.transferToImageBitmap=()=>c;return c;};
+ const ctx=vm.createContext({OffscreenCanvas,createImageBitmap:async(blob,opts)=>{sizes.push(opts?.resizeWidth);return loadImage(Buffer.from(await blob.arrayBuffer()));},fetch:async src=>{fetches.push(src);return {ok:true,blob:async()=>new Blob([bytes])};},Blob,messages});
+ ctx.importScripts=(...paths)=>paths.forEach(path=>vm.runInContext(fs.readFileSync(require.resolve('../'+path.split('?')[0]),'utf8'),ctx));
+ vm.runInContext('self=globalThis;postMessage=m=>messages.push(m);',ctx);
+ vm.runInContext(fs.readFileSync(require.resolve('../lighting-worker.js'),'utf8'),ctx);
+ const world={width:1920,height:1080},view=L.shadowWorldViewport(world),detailView={left:120,top:80,width:400,height:260,ratio:3,pixelWidth:1200,pixelHeight:780,maskLimit:768};
+ const token=(name,left,top)=>({rect:{left,top,width:48,height:48},image:{src:'https://example.test/'+name+'.png',naturalWidth:1024,naturalHeight:1024}});
+ const lights=L.prepare([light({x:120,y:150,radius:10})],48),job={type:'render',id:1,epoch:0,lightingKey:'s',lights,view,tokens:[token('near',180,150),token('far',1600,900)],cacheCasts:true};
+ await ctx.onmessage({data:job});assert.deepEqual(sizes,[256,256]);
+ await ctx.onmessage({data:{...job,id:2,detailView}});
+ assert.deepEqual(sizes,[256,256,768]);assert.match(fetches[2],/near\.png$/);assert.equal(messages.at(-1).unchanged,true);assert.ok(messages.at(-1).detail.bitmap);
+ await ctx.onmessage({data:{...job,id:3,detailView}});assert.equal(sizes.length,3);assert.equal(messages.at(-1).detail.unchanged,true);
+});

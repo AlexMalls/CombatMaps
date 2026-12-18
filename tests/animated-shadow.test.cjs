@@ -42,3 +42,26 @@ test('static shadows default on, validate independently and affect only shadow c
  const key=s=>L.effectRenderKeys('scene',48,L.prepare([{...light,shadowStatic:s}],48));
  assert.equal(key(true).visualKey,key(false).visualKey);assert.notEqual(key(true).shadowKey,key(false).shadowKey);
 });
+
+test('detail animation samples use compact alpha buffers at requested resolution, preserving timing and silhouette',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,p=A.parseWebP(bytes);
+ const opts={makeCanvas:createCanvas,decodeBitmap:async blob=>loadImage(Buffer.from(await blob.arrayBuffer())),yieldFrame:async()=>{}};
+ const low=await A.decodeWebP(p,{...opts,maxSide:24}),high=await A.decodeWebP(p,{...opts,maxSide:48,packed:true});
+ assert.equal(low.samples[0].canvas.width,24);assert.equal(high.samples[0].width,48);assert.equal(high.samples[0].alpha.byteLength,48*48);
+ assert.equal(high.samples[0].canvas,undefined);assert.deepEqual(high.samples.map(f=>f.time),low.samples.map(f=>f.time));
+ assert.equal(high.samples[0].alpha[12*48+10],255);assert.equal(high.samples[1].alpha[12*48+10],0);
+});
+
+test('packed detail cache reconstructs the selected real alpha frame without retaining an RGBA canvas per sample',{skip:!canvasModule},async()=>{
+ const {createCanvas,loadImage}=canvasModule,old=global.createImageBitmap;
+ global.createImageBitmap=async blob=>loadImage(Buffer.from(await blob.arrayBuffer()));
+ try{
+  let ready;const loaded=new Promise(resolve=>{ready=resolve;});
+  const engine=A.create({makeCanvas:createCanvas,fetchBlob:async()=>new Blob([bytes],{type:'image/webp'}),maxSide:48,maxAssets:1,packed:true,onStatus:(_,status)=>ready(status)});
+  const image={src:'https://example.com/detail.webp',naturalWidth:48,naturalHeight:48,complete:true};
+  engine.retain([image.src]);assert.equal(engine.frame(image,0),null);assert.equal(await loaded,'animated');
+  const a=engine.frame(image,0),alpha=x=>a.bitmap.getContext('2d').getImageData(x,12,1,1).data[3];
+  assert.equal(alpha(10),255);assert.equal(alpha(36),0);
+  const b=engine.frame(image,200);assert.notEqual(a.frameId,b.frameId);assert.strictEqual(a.bitmap,b.bitmap);assert.equal(alpha(10),0);assert.equal(alpha(36),255);engine.clear();
+ }finally{global.createImageBitmap=old;}
+});

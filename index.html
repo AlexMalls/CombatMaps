@@ -1466,7 +1466,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=naturallight9">
+  <link rel="stylesheet" href="lighting.css?v=shadowdetail10">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1492,6 +1492,7 @@
 
       <div id="scene-light-overlay" class="scene-light-overlay" aria-hidden="true" hidden></div>
       <canvas id="scene-shadow-overlay" class="scene-shadow-overlay" aria-hidden="true" hidden></canvas>
+      <canvas id="scene-shadow-detail" class="scene-shadow-overlay" aria-hidden="true" hidden></canvas>
       <!-- LAYER 1: GRID — independente do background. -->
       <div id="workspace-grid" class="workspace-grid" data-visible="true" aria-hidden="true"></div>
 
@@ -1963,10 +1964,10 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js"></script>
-  <script src="camera-raster.js?v=naturallight9"></script>
-  <script src="animated-shadow.js?v=naturallight9"></script>
-  <script src="lighting-worker-client.js?v=naturallight9"></script>
-  <script src="lighting.js?v=naturallight9"></script>
+  <script src="camera-raster.js?v=shadowdetail10"></script>
+  <script src="animated-shadow.js?v=shadowdetail10"></script>
+  <script src="lighting-worker-client.js?v=shadowdetail10"></script>
+  <script src="lighting.js?v=shadowdetail10"></script>
   <script src="project-store.js?v=focal7"></script>
   <script src="realtime-project.js?v=motion3"></script>
   <script src="token-motion.js?v=motion3"></script>
@@ -8422,7 +8423,7 @@
         <button id="light-remove" class="ui-button light-remove" type="button">Excluir iluminação</button>`;
       tokenStatusLayer.append(lightEditor);
       lightingController=CombatLighting.create({
-        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),cylindricalPalette:document.getElementById("light-cylindrical"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),shadowCanvas:document.getElementById("scene-shadow-overlay"),workspace:workspaceLayers,viewport:cameraViewport,
+        dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),cylindricalPalette:document.getElementById("light-cylindrical"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),shadowCanvas:document.getElementById("scene-shadow-overlay"),detailShadowCanvas:document.getElementById("scene-shadow-detail"),workspace:workspaceLayers,viewport:cameraViewport,
         canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
         getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,visualTokenRect:tokenMotion.visual,tokenMoving:tokenMotion.active,lowPower:()=>touchCapable&&(matchMedia("(pointer: coarse)").matches||navigator.maxTouchPoints>1&&/iPad|iPhone|Macintosh|Android/i.test(navigator.userAgent)),
         toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
