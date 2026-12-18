@@ -919,6 +919,12 @@
     }
     .mass-movement-guides { position:absolute; inset:0; width:100%; height:100%; overflow:hidden; pointer-events:none; }
     .mass-movement-guides path { fill:none; stroke-width:2.5; stroke-linecap:round; stroke-dasharray:7 5; vector-effect:non-scaling-stroke; animation:none; }
+    .mass-movement-guides[data-raster-state="ready"] path { visibility:hidden; }
+    .mass-movement-guides[data-raster-state="fallback"] path { animation:mass-movement-raster-fallback 720ms steps(4,end) infinite; }
+    @keyframes mass-movement-raster-fallback { from { stroke-dashoffset:0; } to { stroke-dashoffset:-12; } }
+    .mass-movement-raster { position:absolute; overflow:hidden; pointer-events:none; contain:paint; }
+    .mass-movement-raster canvas { position:absolute; top:0; left:0; display:block; pointer-events:none; will-change:transform; animation:mass-movement-raster-flow 560ms steps(var(--guide-frames,6),end) infinite; }
+    @keyframes mass-movement-raster-flow { from { transform:translate3d(0,0,0); } to { transform:translate3d(0,-100%,0); } }
     .mass-movement-guides text { fill:var(--color-move-target); text-anchor:middle; dominant-baseline:middle; font-family:var(--font-interface); font-weight:600; }
     .movement-guides[data-invalid="true"] .mass-movement-guides path { stroke:var(--color-move-target-invalid); }
     [data-mass-selection="true"] [data-type="token"][data-selected="true"]::after { box-shadow:none; transition:none; }
@@ -2011,6 +2017,7 @@
   <script src="realtime-project.js?v=catalog-delete1"></script>
   <script src="token-motion.js?v=motion3"></script>
   <script src="token-selection-outline.js?v=outline4"></script>
+  <script src="mass-movement-raster.js?v=1"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
 (function(root){
@@ -5472,12 +5479,16 @@
 
       // Keep the shared SVG mounted during updates.
       function clearMovementVisuals(host,keepMass){
-        if(!keepMass){host.replaceChildren();return;}
+        if(!keepMass){
+          if(typeof CombatMovementRaster!=="undefined")CombatMovementRaster.clear(host);
+          host.replaceChildren();return;
+        }
         const svg=host.querySelector(":scope > .mass-movement-guides");
-        for(const child of Array.from(host.children))if(child!==svg)child.remove();
+        for(const child of Array.from(host.children))if(child!==svg&&child.className!=="mass-movement-raster")child.remove();
       }
 
-      // One static dashed path and one gradient per formation, never per token.
+      // One shared dashed path and gradient per formation. A cached animation
+      // atlas takes over the lines after geometry settles; labels stay vector.
       function renderMassMovementGuides(host,moves) {
         let svg=host.querySelector(":scope > .mass-movement-guides");
         if(!svg){
@@ -5492,13 +5503,14 @@
           }
           defs.append(gradient);path.setAttribute("stroke","url(#"+id+")");svg.append(path,defs);host.append(svg);
         }
-        const path=svg.firstElementChild,gradient=svg.children[1].firstElementChild,segments=[],scale=getCameraScale(),geometry={cell:state.size,origin:getGridOrigin()};
+        const path=svg.firstElementChild,gradient=svg.children[1].firstElementChild,segments=[],rasterSegments=[],scale=getCameraScale(),geometry={cell:state.size,origin:getGridOrigin()};
         let index=2,count=0,sx=0,sy=0,ex=0,ey=0,first=null;
         for(const {from,to} of moves){
           const a=getGridFootprintRect(from.col,from.row,from.size,geometry),b=getGridFootprintRect(to.col,to.row,to.size,geometry);
           const start=getRectEdgePointToward(a,b.centerX,b.centerY),end=getRectEdgePointToward(b,a.centerX,a.centerY);
           if(Math.hypot(end.x-start.x,end.y-start.y)>=6){
             segments.push("M"+start.x+" "+start.y+"L"+end.x+" "+end.y);
+            rasterSegments.push([start.x,start.y,end.x,end.y]);
             first??={start,end};count++;sx+=start.x;sy+=start.y;ex+=end.x;ey+=end.y;
           }
           const text=rulerNumberFormat.format(Math.max(Math.abs(to.col-from.col),Math.abs(to.row-from.row)));
@@ -5515,7 +5527,8 @@
           // Opposing directions can cancel the mean; keep a non-degenerate gradient.
           if(Math.hypot(x2-x1,y2-y1)<1){x1=first.start.x;y1=first.start.y;x2=first.end.x;y2=first.end.y;}
           for(const [key,value] of [["x1",x1],["y1",y1],["x2",x2],["y2",y2]])if(gradient.getAttribute(key)!==String(value))gradient.setAttribute(key,value);
-        }
+          if(typeof CombatMovementRaster!=="undefined")CombatMovementRaster.update(host,svg,{key:d,segments:rasterSegments,gradient:[x1,y1,x2,y2],world:getWorldDimensions(),invalid:host.dataset.invalid==="true"});
+        }else if(typeof CombatMovementRaster!=="undefined")CombatMovementRaster.clear(host);
       }
 
       function renderMovementGuides() {
@@ -5526,14 +5539,14 @@
           return token?[{from:getTokenGridState(token),to:marker}]:[];
         });
         const origin=getGridOrigin(),scale=getCameraScale();
-        const key=JSON.stringify([state.size,origin,scale,moves.map(({from,to})=>[from.col,from.row,from.size,to.col,to.row,to.size])]);
+        const key=JSON.stringify([state.size,origin,scale,movementGuidesLayer.dataset.invalid,moves.map(({from,to})=>[from.col,from.row,from.size,to.col,to.row,to.size])]);
         if(movementGuidesLayer.dataset.renderKey===key)return;
         movementGuidesLayer.dataset.renderKey=key;
         if(moves.length>=24){
-          if(!movementGuidesLayer.querySelector(":scope > .mass-movement-guides"))movementGuidesLayer.textContent="";
+          if(!movementGuidesLayer.querySelector(":scope > .mass-movement-guides"))clearMovementVisuals(movementGuidesLayer,false);
           renderMassMovementGuides(movementGuidesLayer,moves);return;
         }
-        movementGuidesLayer.textContent="";
+        clearMovementVisuals(movementGuidesLayer,false);
         for(const {from,to} of moves){
           appendMovementDistanceLabel(movementGuidesLayer,from,to);
           const sourceRect=getGridFootprintRect(from.col,from.row,from.size),targetRect=getGridFootprintRect(to.col,to.row,to.size);
@@ -8297,6 +8310,7 @@
         if (!visual) return;
         for (const tool of visual.tools.values()) remoteMotion.remove(tool);
         for (const item of visual.cells.values()) item.animation?.cancel();
+        if(typeof CombatMovementRaster!=="undefined")CombatMovementRaster.clear(visual.moveLayer);
         visual.group.remove(); remoteVisuals.delete(id);
       }
       function clearRemoteVisuals() {
