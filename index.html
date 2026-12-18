@@ -1327,6 +1327,19 @@
     }
     .asset-explorer__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: var(--space-3); }
     .asset-explorer__item { min-width: 0; padding: var(--space-3); border-radius: var(--radius-control); border: 1px solid rgb(255 255 255 / 55%); background: var(--surface-satin-light), var(--color-explorer-card); box-shadow: 0 5px 14px rgb(0 45 37 / 11%), inset 0 1px 0 var(--color-explorer-highlight); }
+    .asset-explorer__card { position: relative; min-width: 0; display: grid; }
+    .asset-explorer__card .asset-explorer__item { height: 100%; }
+    .asset-explorer__delete {
+      position: absolute; top: .7rem; right: .7rem; z-index: 1;
+      display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
+      min-height: 0; padding: 0; border-radius: var(--radius-small);
+      color: var(--color-danger); background: var(--color-explorer-shadow);
+      border: 1px solid rgb(239 170 167 / 45%); box-shadow: 0 2px 6px rgb(0 0 0 / 22%);
+    }
+    .asset-explorer__delete:hover, .asset-explorer__delete:focus-visible {
+      color: #fff; background: var(--color-danger-bg); border-color: var(--color-danger);
+    }
+    .asset-explorer__delete svg { width: 1rem; height: 1rem; pointer-events: none; }
     .asset-explorer__image { display: block; width: 100%; height: 6rem; object-fit: contain; padding: var(--space-2); border-radius: var(--radius-small); background: radial-gradient(ellipse at top, var(--color-explorer-sidebar), var(--color-explorer-shadow)); }
     .asset-explorer__name { margin: var(--space-3) 0 var(--space-2); overflow-wrap: anywhere; font-size: var(--font-size-label); }
     .asset-explorer__details { margin: 0; font-size: 0.75rem; color: var(--color-text-muted); }
@@ -1993,7 +2006,7 @@
   <script src="lighting-worker-client.js?v=stablecast12"></script>
   <script src="lighting.js?v=stablecast12"></script>
   <script src="project-store.js?v=focal7"></script>
-  <script src="realtime-project.js?v=motion3"></script>
+  <script src="realtime-project.js?v=catalog-delete1"></script>
   <script src="token-motion.js?v=motion3"></script>
   <script src="token-selection-outline.js?v=outline3"></script>
   <script type="text/javascript">
@@ -3184,9 +3197,134 @@
             fileSize.textContent = bytes === null ? "Tamanho indisponível" : `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 }).format(bytes / 1000000)} MB`;
           });
           item.append(thumbnail, name, details);
-          list.append(item);
+          list.append(createDeletableAssetCard(item, "tokens", type.id, type.name));
         }
         explorerContent.append(list);
+      }
+
+      function createDeletableAssetCard(item, category, id, name) {
+        const card = document.createElement("article");
+        card.className = "asset-explorer__card";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "asset-explorer__delete";
+        const label = `Excluir ${category === "tokens" ? "tipo de token" : "cena"} ${name}`;
+        remove.title = label;
+        remove.setAttribute("aria-label", label);
+        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        icon.setAttribute("fill", "none");
+        icon.setAttribute("stroke", "currentColor");
+        icon.setAttribute("stroke-width", "1.7");
+        icon.setAttribute("stroke-linecap", "round");
+        icon.setAttribute("stroke-linejoin", "round");
+        icon.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", "M3 6h18M8 6V4h8v2M5 6l1 14h12l1-14M10 10v6m4-6v6");
+        icon.append(path); remove.append(icon);
+        remove.addEventListener("click", () => deleteCatalogAsset(category, id));
+        card.append(item, remove);
+        return card;
+      }
+
+      // Include detached tokens that exist only in undo/redo. A permanently
+      // removed catalog type must never be resurrected by an old spawn action.
+      function catalogHistoryTokens(histories) {
+        const result = new Set();
+        for (const history of histories) for (const entry of history || []) {
+          if (entry.token) result.add(entry.token);
+          for (const item of [...(entry.items || []), ...(entry.changes || [])]) if (item.token) result.add(item.token);
+        }
+        return result;
+      }
+
+      function pruneCatalogHistory(histories, removed) {
+        for (const history of histories) {
+          if (!history) continue;
+          for (let i = history.length - 1; i >= 0; i--) {
+            const entry = history[i];
+            if (removed.has(entry.token)) { history.splice(i, 1); continue; }
+            const field = entry.items ? "items" : entry.changes ? "changes" : null;
+            if (field) {
+              entry[field] = entry[field].filter(item => !removed.has(item.token));
+              if (!entry[field].length) history.splice(i, 1);
+            }
+          }
+        }
+      }
+
+      function disposeCatalogToken(token, animate = false) {
+        if (animate && token.isConnected) playTokenDeletion(token);
+        closeTokenStatus(token);
+        cancelTokenDeath(token);
+        tokenMotion.cancel(token);
+        clearTimeout(remoteMovementTimers.get(token));
+        remoteMovementTimers.delete(token);
+        tokenData.delete(tokenIds.get(token));
+        tokenIds.delete(token);
+        token.remove();
+      }
+
+      function deleteCatalogAsset(category, id) {
+        if (browserPreferences.role !== "master" || !isMasterMode() || !assetExplorer.open || assetExplorer.inert || sceneEditor.open || tokenTemplateEditor.open) return false;
+        if (state.isMoving) { alert("Aguarde o término do movimento para excluir o arquivo."); return false; }
+        const active = scenes.find(scene => scene.id === activeSceneId);
+        const assets = [...scenes, ...maps];
+        if (category === "tokens") {
+          const type = TOKEN_TYPES[id];
+          if (!type) return false;
+          const matches = token => getTokenInfo(token)?.typeId === id || token.dataset.tokenType === id;
+          const placed = new Set([...tokens, ...assets.filter(asset => asset !== active).flatMap(asset => asset.workspaceTokens || [])]);
+          const count = [...placed].filter(matches).length;
+          const consequence = count ? `\n\nIsso também excluirá ${count} ${count === 1 ? "instância espalhada" : "instâncias espalhadas"} pelas cenas e mapas do projeto.` : "";
+          if (!confirm(`Excluir o tipo de token "${type.name}"?${consequence}\n\nEsta ação não pode ser desfeita.`)) return false;
+          cancelWorkspaceGestures("exclusão de tipo de token");
+          const histories = [movementHistory, movementRedoHistory, ...assets.flatMap(asset => [asset.history?.undo, asset.history?.redo])];
+          const candidates = new Set([...placed, ...assets.flatMap(asset => asset.workspaceTokens || []), ...catalogHistoryTokens(histories)]);
+          const removed = new Set([...candidates].filter(matches));
+          if (tokens.some(token => removed.has(token))) { clearTokenSelection(); clearAllGridPoints(); }
+          pruneCatalogHistory(histories, removed);
+          const displayed = new Set(tokens);
+          for (const token of removed) disposeCatalogToken(token, displayed.has(token));
+          const remaining = tokens.filter(token => !removed.has(token));
+          tokens.splice(0, tokens.length, ...remaining);
+          for (const asset of assets) asset.workspaceTokens = asset === active ? remaining.slice() : (asset.workspaceTokens || []).filter(token => !removed.has(token));
+          tokenClipboard = tokenClipboard.filter(item => item.typeId !== id);
+          for (const [tokenId, info] of tokenData) if (info.typeId === id) tokenData.delete(tokenId);
+          delete TOKEN_TYPES[id];
+          renderTokenDock();
+        } else if (category === "scenes") {
+          const index = scenes.findIndex(scene => scene.id === id);
+          if (index < 0) return false;
+          const scene = scenes[index], isActive = scene === active;
+          const placed = isActive ? tokens.slice() : (scene.workspaceTokens || []).slice();
+          const message = placed.length ? `\n\n${placed.length} ${placed.length === 1 ? "token desta cena também será excluído" : "tokens desta cena também serão excluídos"}.` : "";
+          if (!confirm(`Excluir a cena "${scene.name}"?${message}\n\nEsta ação não pode ser desfeita.`)) return false;
+          cancelWorkspaceGestures("exclusão de cena");
+          if (isActive) {
+            clearTokenSelection(); closeAllTokenStatus(); clearAllGridPoints(); clearGridHighlights();
+            state.moveSelectionOrder = [];
+            setCommandBarOpen(false);
+          }
+          const histories = [scene.history?.undo, scene.history?.redo, ...(isActive ? [movementHistory, movementRedoHistory] : [])];
+          const removed = new Set([...placed, ...(scene.workspaceTokens || []), ...catalogHistoryTokens(histories)]);
+          for (const token of removed) disposeCatalogToken(token);
+          for (const history of histories) if (history) history.length = 0;
+          scenes.splice(index, 1);
+          if (isActive) {
+            tokens.length = 0;
+            activeSceneId = null;
+            const next = scenes[Math.min(index, scenes.length - 1)];
+            if (next) loadScene(next.id);
+            else { syncSceneWorld(); setCameraTransform(1, 0, 0); renderActiveSceneBackground(); }
+          }
+        } else return false;
+        // All references are removed together before the next cloud snapshot.
+        updateAllTokens();
+        updateMovementHistoryUI();
+        renderSceneDock();
+        renderAssetExplorerContent();
+        return true;
       }
 
       function initializeTokenTemplateControls() {
@@ -3762,7 +3900,8 @@
           const name = document.createElement("h4"); name.className = "asset-explorer__name"; name.textContent = scene.name;
           const details = document.createElement("p"); details.className = "asset-explorer__details";
           details.textContent = `${scene.fileName || "Universo padrão"} · Grid: ${scene.grid.size} px · Distância: ${numberFormat.format(scene.grid.distance)} · Opacidade: ${scene.grid.opacity}%`;
-          item.append(createSceneThumbnail(scene), name, details); list.append(item);
+          item.append(createSceneThumbnail(scene), name, details);
+          list.append(category === "scenes" ? createDeletableAssetCard(item, category, scene.id, scene.name) : item);
         });
         explorerContent.append(list);
       }
@@ -7968,6 +8107,14 @@
         const catalogsChanged = !same(before.types, incoming.types) || !same(before.statuses, incoming.statuses) || !same(before.maps, incoming.maps);
         const units = new Map([...tokens, ...scenes.flatMap(scene => scene.workspaceTokens || []), ...maps.flatMap(scene => scene.workspaceTokens || [])].map(token => [getTokenInfo(token)?.id, token]));
         const removedTypes = Object.keys(TOKEN_TYPES).filter(id => !incoming.types.some(type => type.id === id));
+        if (removedTypes.length) {
+          const removedIds = new Set(removedTypes), live = new Set(units.values());
+          const histories = [movementHistory, movementRedoHistory, ...[...scenes, ...maps].flatMap(scene => [scene.history?.undo, scene.history?.redo])];
+          const removed = new Set([...catalogHistoryTokens(histories)].filter(token => removedIds.has(getTokenInfo(token)?.typeId)));
+          pruneCatalogHistory(histories, removed);
+          for (const token of removed) if (!live.has(token)) disposeCatalogToken(token);
+          tokenClipboard = tokenClipboard.filter(item => !removedIds.has(item.typeId));
+        }
         removedTypes.forEach(id => delete TOKEN_TYPES[id]);
         incoming.types.forEach(type => TOKEN_TYPES[type.id] = Object.freeze({ ...type, image: cloudImageUrl(type.image) }));
         statusTypes.splice(0, statusTypes.length, ...incoming.statuses);

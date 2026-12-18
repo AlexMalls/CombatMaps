@@ -74,11 +74,11 @@ test('catalog lists loaded types once even with many map tokens, using template 
  const content=node(),buttons=['tokens','maps','scenes','status'].map(id=>({...node(),dataset:{assetCategory:id}}));
  const types={soldiers:{id:'soldiers',name:'Soldados',image:'token.png',gridSize:1,maxLife:10000},giant:{id:'giant',name:'Gigante',image:'giant.gif',gridSize:3,maxLife:20000}};
  const c=setup({document:{createElement:node,createElementNS:()=>node()},explorerContent:content,explorerCategories:buttons,explorerState:{category:'tokens',fileSizes:new Map()},TOKEN_TYPES:types,tokens:Array(7).fill({life:0}),tokenLifeFormat:new Intl.NumberFormat('pt-BR'),fetch:async()=>({ok:true,headers:{get:()=> '2500000'}})});
- vm.runInContext(source('addAssetForCategory')+source('renderAssetExplorerContent'),c);c.renderAssetExplorerContent();
+ vm.runInContext(source('addAssetForCategory')+source('createDeletableAssetCard')+source('renderAssetExplorerContent'),c);c.renderAssetExplorerContent();
  const list=content.children[1];assert.equal(list.children.length,2);
- const item=list.children[0];assert.equal(item.children[0].src,'token.png');assert.equal(item.children[1].textContent,'Soldados');
+ const card=list.children[0],item=card.children[0];assert.equal(card.children[1].className,'asset-explorer__delete');assert.equal(card.children[1]['aria-label'],'Excluir tipo de token Soldados');assert.equal(item.children[0].src,'token.png');assert.equal(item.children[1].textContent,'Soldados');
  const rows=item.children[2].children;assert.equal(rows[0].children[1].textContent,'1 × 1');assert.equal(rows[1].children[1].textContent,'10.000');
- assert.equal(list.children[1].children[2].children[0].children[1].textContent,'3 × 3');
+ assert.equal(list.children[1].children[0].children[2].children[0].children[1].textContent,'3 × 3');
  await new Promise(resolve=>setImmediate(resolve));assert.equal(rows[3].children[1].textContent,'2,5 MB');
  c.tokens=[];c.renderAssetExplorerContent();assert.equal(content.children[1].children.length,2);
  for(const category of ['maps','scenes','status']){c.explorerState.category=category;c.renderAssetExplorerContent();assert.equal(content.children.length,2);assert.match(content.children[1].textContent,/Nenhum arquivo/);}

@@ -19,7 +19,15 @@
    }
    return l;
   }
-  return shared(combine(shared(base),shared(local),shared(remote)));
+  const merged=combine(shared(base),shared(local),shared(remote));
+  // A type removed from the catalog wins even against an instance that
+  // another client spawned concurrently. Keep reference integrity on save.
+  const remainingTypes=new Set(merged.types.map(t=>t.id)),deletedTypes=new Set(base.types.filter(t=>!remainingTypes.has(t.id)).map(t=>t.id));
+  if(deletedTypes.size)for(const scene of [...merged.scenes,...merged.maps])if(scene.tokens)scene.tokens=scene.tokens.filter(t=>!deletedTypes.has(t.typeId));
+  // A simultaneous scene switch must not leave the active ID pointing to
+  // a removed scene.
+  if(merged.activeSceneId!==null&&!merged.scenes.some(s=>s.id===merged.activeSceneId)&&base.scenes.some(s=>s.id===merged.activeSceneId))merged.activeSceneId=merged.scenes[0]?.id??null;
+  return shared(merged);
  }
  // Detect a pure position update in the visible scene. All other changes must
  // use the normal reconciliation (life/death, permissions, lights, grid, etc.).
