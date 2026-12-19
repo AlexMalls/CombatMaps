@@ -2063,7 +2063,7 @@
   <script src="camera-raster.js?v=finecontour19"></script>
   <script src="animated-shadow.js?v=autoformation16"></script>
   <script src="lighting-worker-client.js?v=livecontour18"></script>
-  <script src="lighting.js?v=livecontour18"></script>
+  <script src="lighting.js?v=lightsaturation20"></script>
   <script src="project-store.js?v=finecontour19"></script>
   <script src="realtime-project.js?v=tokentrace17"></script>
   <script src="token-motion.js?v=motion3"></script>
@@ -2098,7 +2098,7 @@
 })(globalThis);
 
   </script>
-  <script src="shared-demonstrations.js?v=presence2"></script>
+  <script src="shared-demonstrations.js?v=presence3"></script>
   <script src="movement-requests.js"></script>
   <script src="firebase-project.js?v=presence2"></script>
   <script src="project-controller.js?v=motion3"></script>
@@ -4236,7 +4236,7 @@
         event.stopImmediatePropagation();
         if (rulerSession && event.type === "pointerup" && ownsRulerPointer(event) &&
             (rulerSession.start.col !== rulerSession.end.col || rulerSession.start.row !== rulerSession.end.row)) {
-          recentRuler = { ...rulerSession, sceneId: activeSceneId, until: performance.now() + 1300 };
+          recentRuler = { ...rulerSession, sceneId: activeSceneId, until: performance.now() + 4000 };
         } else if (event.type === "pointerdown" || event.key === "Escape") recentRuler = null;
         dispatchRulerInput(event);
         dispatchHighlightInput(event);
@@ -8688,7 +8688,7 @@
         const clock = await SharedDemonstrations.serverClock();
         if (sessionEnded) return;
         presenceClock = clock;
-        refreshPresence();
+        await refreshPresence();
         demonstrationChannel = SharedDemonstrations.start({ store, clock, id: demonstrationId, roster: () => movementQueue, snapshot: snapshotDemonstrations, render: renderSharedDemonstrations,
           onError: error => { const status = document.getElementById("demonstration-sync-state"); status.hidden = !error; status.textContent = error ? `Demonstrações não sincronizadas: ${error.message}` : ""; } });
         window.addEventListener("pagehide", event => { if (!event.persisted) { demonstrationChannel.stop(); clearRemoteVisuals(); } });
@@ -8883,6 +8883,7 @@
       lightEditor.className="ui-panel token-status lighting-editor";lightEditor.hidden=true;lightEditor.inert=true;lightEditor.setAttribute("aria-labelledby","light-name");
       lightEditor.innerHTML=`<header><h2 id="light-name">Radial</h2><button id="light-close" class="ui-button--icon" type="button" aria-label="Fechar iluminação"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
         <label class="light-color-row" for="light-color">Cor <input id="light-color" type="color" value="#ffcf89"></label>
+        <fieldset><label for="light-saturation">Saturação da luz (%)</label><section class="grid-settings__slider-row"><input id="light-saturation" type="range" min="0" max="200" step="1" value="100"><input id="light-saturation-number" class="ui-value" type="number" min="0" max="200" step="1" value="100" aria-label="Saturação da luz em porcentagem"></section></fieldset>
         <fieldset><label for="light-intensity">Intensidade da luz (%)</label><section class="grid-settings__slider-row"><input id="light-intensity" type="range" min="0" max="100" step="1" value="70"><input id="light-intensity-number" class="ui-value" type="number" min="0" max="100" step="1" value="70" aria-label="Intensidade da luz em porcentagem"></section></fieldset>
         <fieldset id="light-radius-controls"><label for="light-radius">Alcance (quadrados)</label><section class="grid-settings__slider-row"><input id="light-radius" type="range" min="1" max="100" step="1" value="6"><input id="light-radius-number" class="ui-value" type="number" min="1" max="100" step="1" value="6" aria-label="Raio em quadrados"></section></fieldset>
         <section id="light-rectangle-controls" hidden inert aria-label="Dimensões da iluminação cilíndrica">
