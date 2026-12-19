@@ -1754,8 +1754,8 @@
       <label class="ui-check" for="token-trace-differentiate"><span>Diferenciar inimigos</span><input id="token-trace-differentiate" type="checkbox"></label>
       <label class="trace-editor__row" for="token-trace-color"><span id="token-trace-color-label">Cor</span><input id="token-trace-color" type="color" value="#cfffe8"></label>
       <label id="token-trace-enemy-row" class="trace-editor__row" for="token-trace-enemy-color" hidden><span>Cor dos inimigos</span><input id="token-trace-enemy-color" type="color" value="#ff7777"></label>
-      <label class="trace-editor__row" for="token-trace-thickness"><span>Espessura</span><output id="token-trace-thickness-value" for="token-trace-thickness">2</output></label>
-      <input id="token-trace-thickness" type="range" min="1" max="6" step="1" value="2" aria-label="Espessura">
+      <label class="trace-editor__row" for="token-trace-thickness"><span>Espessura</span><output id="token-trace-thickness-value" for="token-trace-thickness">2 px</output></label>
+      <input id="token-trace-thickness" type="range" min="0.1" max="6" step="0.1" value="2" aria-label="Espessura">
       <label class="trace-editor__row" for="token-trace-opacity"><span>Opacidade</span><output id="token-trace-opacity-value" for="token-trace-opacity">85%</output></label>
       <input id="token-trace-opacity" type="range" min="0" max="100" step="1" value="85" aria-label="Opacidade do contorno">
       <div class="trace-editor__sample" aria-hidden="true"><span id="token-trace-sample-ally"></span><span id="token-trace-sample-enemy" hidden></span></div>
@@ -2060,15 +2060,15 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js?v=selection-style1"></script>
-  <script src="camera-raster.js?v=livecontour18"></script>
+  <script src="camera-raster.js?v=finecontour19"></script>
   <script src="animated-shadow.js?v=autoformation16"></script>
   <script src="lighting-worker-client.js?v=livecontour18"></script>
   <script src="lighting.js?v=livecontour18"></script>
-  <script src="project-store.js?v=tokentrace17"></script>
+  <script src="project-store.js?v=finecontour19"></script>
   <script src="realtime-project.js?v=tokentrace17"></script>
   <script src="token-motion.js?v=motion3"></script>
   <script src="token-selection-outline.js?v=livecontour18"></script>
-  <script src="token-contour.js?v=livecontour18"></script>
+  <script src="token-contour.js?v=finecontour19"></script>
   <script src="mass-movement-raster.js?v=1"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
@@ -7860,11 +7860,11 @@
         const settings = readTokenTraceEditor(), by = id => document.getElementById("token-trace-" + id);
         by("color-label").textContent = settings.differentiate ? "Cor dos aliados" : "Cor";
         by("enemy-row").hidden = !settings.differentiate;
-        by("thickness-value").textContent = String(settings.thickness);
+        by("thickness-value").textContent = settings.thickness.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " px";
         by("opacity-value").textContent = settings.opacity + "%";
         by("sample-enemy").hidden = !settings.differentiate;
         for (const [id, color] of [["sample-ally", settings.color], ["sample-enemy", settings.enemyColor]]) {
-          const node = by(id); node.style.borderColor = color; node.style.borderWidth = settings.thickness + "px"; node.style.opacity = settings.enabled ? String(settings.opacity / 100) : "0";
+          const node = by(id); node.style.borderColor = color; node.style.borderWidth = Math.max(1, settings.thickness) + "px"; node.style.opacity = settings.enabled ? String(settings.opacity / 100 * Math.min(1, settings.thickness)) : "0";
         }
       }
 

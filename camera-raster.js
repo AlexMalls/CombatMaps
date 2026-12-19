@@ -8,16 +8,31 @@
 // The two separable offset passes work even when the CDN image taints the
 // canvas. No getImageData, blur or exterior-hull simplification.
 function rasterContour(source,trace,sx,sy,{makeCanvas,horizontal,vertical}){
- const {width:w,height:h}=source,rx=Math.max(1,Math.round(trace.thickness*sx)),ry=Math.max(1,Math.round(trace.thickness*sy));
+ const {width:w,height:h}=source,radiusX=trace.thickness*sx,radiusY=trace.thickness*sy,rx=Math.ceil(radiusX),ry=Math.ceil(radiusY);
  const px=rx+1,py=ry+1,W=w+2*px,H=h+2*py;
  horizontal.width=W;horizontal.height=H;vertical.width=W;vertical.height=H;
  const a=horizontal.getContext('2d'),b=vertical.getContext('2d');
  a.imageSmoothingEnabled=b.imageSmoothingEnabled=false;
- for(let x=-rx;x<=rx;x++)a.drawImage(source,px+x,py);
- for(let y=-ry;y<=ry;y++)b.drawImage(horizontal,0,y);
- b.globalCompositeOperation='destination-out';b.drawImage(source,px,py);
- b.globalCompositeOperation='source-in';b.fillStyle=trace.color;b.fillRect(0,0,W,H);
- const outline=makeCanvas();outline.width=W;outline.height=H;const ink=outline.getContext('2d');ink.globalAlpha=trace.opacity/100;ink.drawImage(vertical,0,0);
+ const outline=makeCanvas();outline.width=W;outline.height=H;const ink=outline.getContext('2d');
+ const lowX=Math.floor(radiusX),lowY=Math.floor(radiusY),fx=radiusX-lowX,fy=radiusY-lowY;
+ // Mix complete integer-radius masks instead of repeatedly drawing translucent
+ // offsets (which would accumulate alpha on straight edges). At integer radii
+ // this still uses a single separable dilation pass.
+ const drawMask=(dx,dy,coverage)=>{
+  if(coverage<=1e-8)return;
+  a.clearRect(0,0,W,H);b.clearRect(0,0,W,H);
+  for(let x=-dx;x<=dx;x++)a.drawImage(source,px+x,py);
+  for(let y=-dy;y<=dy;y++)b.drawImage(horizontal,0,y);
+  ink.globalCompositeOperation='lighter';ink.globalAlpha=coverage*trace.opacity/100;
+  ink.drawImage(vertical,0,0);
+ };
+ drawMask(lowX,lowY,1-Math.max(fx,fy));
+ if(fx>fy)drawMask(rx,lowY,fx-fy);
+ if(fy>fx)drawMask(lowX,ry,fy-fx);
+ drawMask(rx,ry,Math.min(fx,fy));
+ ink.globalAlpha=1;ink.globalCompositeOperation='destination-out';ink.drawImage(source,px,py);
+ ink.globalCompositeOperation='source-in';ink.fillStyle=trace.color;ink.fillRect(0,0,W,H);
+ ink.globalCompositeOperation='source-over';
  return {outline,px,py,bytes:W*H*4};
 }
 function renderTokenRaster(canvas,spec,{makeCanvas=()=>document.createElement('canvas'),maxPixels=1500000,maxSide=2048,pixelRatio=1}={}){

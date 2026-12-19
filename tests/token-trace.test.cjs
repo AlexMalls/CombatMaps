@@ -13,7 +13,7 @@ test('trace and faction remain backward compatible, shared, and survive persiste
   assert.deepEqual(next.settings.tokenTrace,RT.canonical(settings));assert.equal(next.scenes[0].tokens[0].col,3);assert.equal(next.types[0].faction,'ally');
  }
  const empty={...master,activeSceneId:null};assert.deepEqual(RT.shared(empty).settings.tokenTrace,RT.canonical(settings));
- for(const bad of [{enabled:'true'},{thickness:9},{opacity:-1},{color:'red'},{enemyColor:'bad'},{differentiate:null}]){
+ for(const bad of [{enabled:'true'},{thickness:9},{thickness:0},{thickness:.05},{thickness:'0.2'},{opacity:-1},{color:'red'},{enemyColor:'bad'},{differentiate:null}]){
   const p=structuredClone(master);Object.assign(p.settings.tokenTrace,bad);assert.throws(()=>Store.validateProject(p),/tracejado/);
  }
  const p=structuredClone(master);p.types[0].faction='other';assert.throws(()=>Store.validateProject(p),/token inválido/);
@@ -24,6 +24,7 @@ function fakeDocument(){
   constructor(tag){this.tag=tag;this.attrs={};this.children=[];this.style={};this.writes=0;}
   setAttribute(k,v){this.attrs[k]=String(v);this.writes++;}
   append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
  }
  const body=new Node('body');
  return {body,createElementNS:(ns,tag)=>new Node(tag)};
@@ -95,4 +96,52 @@ test('each changed animation frame is outlined from its own alpha, never from a 
  assert.equal(pixel(7,12),255);assert.equal(pixel(39,12),0);
  c.clearRect(0,0,64,64);c.fillRect(40,8,10,10);r=Raster.rasterContour(frame,trace,1,1,{makeCanvas,horizontal,vertical});
  assert.equal(pixel(7,12),0);assert.equal(pixel(39,12),255);
+});
+
+test('fine thickness is normalized, saved and synchronized without integer rounding',()=>{
+ for(const thickness of [.1,.2,.4,.9,1.1,2.5,6]){
+  const next={...settings,thickness};
+  assert.equal(O.traceSettings(next).thickness,thickness);
+  const p=project();p.settings.tokenTrace=next;
+  assert.equal(Store.validateProject(p).settings.tokenTrace.thickness,thickness);
+  assert.equal(Store.joinProject(Store.partitionProject(p)).settings.tokenTrace.thickness,thickness);
+  assert.equal(RT.shared(p).settings.tokenTrace.thickness,thickness);
+ }
+ assert.equal(O.traceSettings({...settings,thickness:.24}).thickness,.2);
+ assert.equal(O.traceSettings({...settings,thickness:0}).thickness,.1);
+ assert.equal(O.traceSettings({...settings,thickness:7}).thickness,6);
+ assert.equal(O.traceSettings({...settings,thickness:NaN}).thickness,O.DEFAULT_TRACE.thickness);
+ assert.match(html,/id="token-trace-thickness" type="range" min="0.1" max="6" step="0.1"/);
+});
+test('live subpixel contour interpolates alpha coverage before independent color and opacity',()=>{
+ const document=fakeDocument(),controller=O.create({document}),filter=document.body.children[0].children[0].children[0];
+ controller.configure({...settings,thickness:.1});
+ const [upper,blend,subtract,flood]=filter.children;
+ assert.equal(upper.attrs.radius,'1');
+ assert.equal(blend.attrs.operator,'arithmetic');
+ assert.equal(blend.attrs.in,'SourceAlpha');
+ assert.equal(blend.attrs.k2,'0.9');assert.equal(blend.attrs.k3,'0.1');
+ assert.equal(subtract.attrs.in,'expanded');
+ assert.equal(flood.attrs['flood-opacity'],'0.7');
+ controller.configure({...settings,thickness:1.6});
+ const [lower,high,mix]=filter.children;
+ assert.equal(lower.attrs.radius,'1');assert.equal(high.attrs.radius,'2');
+ assert.equal(mix.attrs.k2,'0.4');assert.equal(mix.attrs.k3,'0.6');
+ controller.configure({...settings,thickness:1});
+ assert.equal(filter.children.length,5);assert.equal(filter.children[0].attrs.radius,'1');
+});
+test('pinch raster supports distinct fractional outlines without forcing one opaque pixel',{skip:!canvas},()=>{
+ const {createCanvas}=canvas,makeCanvas=()=>createCanvas(1,1),horizontal=makeCanvas(),vertical=makeCanvas();
+ const frame=createCanvas(48,48);frame.getContext('2d').fillRect(12,12,24,24);
+ const coverage=(thickness,scale,x)=>{
+  const {outline,px,py}=Raster.rasterContour(frame,{color:'#ff0000',thickness,opacity:100},scale,scale,{makeCanvas,horizontal,vertical});
+  return outline.getContext('2d').getImageData(x+px,24+py,1,1).data[3];
+ };
+ const thin=coverage(.1,1,11),half=coverage(.5,1,11),full=coverage(1,1,11);
+ assert.ok(thin>10&&thin<40,thin);assert.ok(half>100&&half<150,half);assert.equal(full,255);
+ assert.equal(coverage(.5,1,10),0);
+ assert.equal(coverage(.5,2,11),255);
+ assert.equal(coverage(.5,2,10),0);
+ assert.equal(coverage(1,2,10),255);
+ assert.equal(coverage(.1,1,13),0);
 });
