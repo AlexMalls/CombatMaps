@@ -133,3 +133,14 @@
 .workspace-layers[data-portable-lighting="true"][data-dynamic-shadows="true"] [data-portable-lit="true"] .token__image{
  filter:var(--portable-light-filter,brightness(1));
 }
+
+/* Native alpha outline, from the same decoded frame as the visible sprite.
+   Keep portable brightness/color first and the ordinary drop shadow last.
+   Inline token variables reference shared, same-document SVG definitions.
+   This never uses the smoothed selection envelope or an animated image copy. */
+.workspace-layers[data-token-trace="true"][data-optimized-lighting="true"] [data-type="token"] .token__image{
+ filter:var(--portable-light-filter,brightness(1)) var(--token-live-contour,brightness(1)) drop-shadow(0 3px 3px rgb(0 0 0 / 50%));
+}
+.workspace-layers[data-token-trace="true"][data-optimized-lighting="true"][data-dynamic-shadows="true"] [data-type="token"] .token__image{
+ filter:var(--portable-light-filter,brightness(1)) var(--token-live-contour,brightness(1));
+}

@@ -129,41 +129,8 @@
    return 'url("'+canvas.toDataURL('image/png')+'")';
   }catch{return null;}
  }
- // The outline geometry is shared with selection. Static dash variants are
- // baked at 2× resolution, then reused by every instance of the same asset.
- const DEFAULT_TRACE=Object.freeze({enabled:false,differentiate:false,color:'#cfffe8',enemyColor:'#ff7777',thickness:2,opacity:85});
- function traceSettings(value){
-  const color=(v,fallback)=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)?v.toLowerCase():fallback;
-  const number=(v,fallback,min,max)=>Number.isFinite(v)?Math.max(min,Math.min(max,Math.round(v))):fallback;
-  return {enabled:value?.enabled===true,differentiate:value?.differentiate===true,color:color(value?.color,DEFAULT_TRACE.color),enemyColor:color(value?.enemyColor,DEFAULT_TRACE.enemyColor),thickness:number(value?.thickness,DEFAULT_TRACE.thickness,1,6),opacity:number(value?.opacity,DEFAULT_TRACE.opacity,0,100)};
- }
- function traceColor(settings,faction){return settings.differentiate&&faction==='enemy'?settings.enemyColor:settings.color;}
- function traceMetrics(outline,thickness){
-  const max=Math.max(outline.width,outline.height)-2*PAD,scale=max/96,extra=8;
-  const width=outline.width+extra*2,height=outline.height+extra*2,stroke=thickness*scale;
-  return {width,height,extra,stroke,dash:Math.max(5,thickness*2.7)*scale,gap:Math.max(4,thickness*2)*scale,displayWidth:width*100/max,displayHeight:height*100/max};
- }
- const traceVariants=new WeakMap();
- function traceArtwork(outline,color,thickness,makeCanvas){
-  let variants=traceVariants.get(outline);if(!variants)traceVariants.set(outline,variants=new Map());
-  const key=color+':'+thickness;if(variants.has(key))return variants.get(key);
-  const m=traceMetrics(outline,thickness),{width,height,extra,stroke,dash,gap}=m;let url;
-  if(typeof root.Path2D==='function'){
-   let canvas;
-   try{
-    canvas=makeCanvas();canvas.width=width*2;canvas.height=height*2;
-    const ctx=canvas.getContext('2d');ctx.scale(2,2);ctx.translate(extra,extra);ctx.lineJoin=ctx.lineCap='round';ctx.lineWidth=stroke;ctx.strokeStyle=color;ctx.setLineDash([dash,gap]);ctx.stroke(new root.Path2D(outline.path));
-    url='url("'+canvas.toDataURL('image/png')+'")';
-   }catch{}finally{if(canvas)canvas.width=canvas.height=1;}
-  }
-  if(!url){
-   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+[-extra,-extra,width,height].join(' ')+'"><path d="'+outline.path+'" fill="none" stroke="'+color+'" stroke-width="'+stroke+'" stroke-dasharray="'+dash+' '+gap+'" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-   url='url("data:image/svg+xml,'+encodeURIComponent(svg)+'")';
-  }
-  const result={...m,url};if(variants.size>=6)variants.delete(variants.keys().next().value);variants.set(key,result);return result;
- }
- function create({makeCanvas=()=>document.createElement('canvas'),loadImage=src=>new Promise((resolve,reject)=>{const image=new Image();image.crossOrigin='anonymous';image.onload=()=>resolve(image);image.onerror=reject;image.src=src;}),schedule=fn=>setTimeout(fn,0),maxAssets=96,isEnabled=()=>true,makeTraceNode=()=>{const node=document.createElement('span');node.className='token__trace';node.setAttribute('aria-hidden','true');return node;}}={}){
-  const cache=new Map(),applied=new WeakMap(),traced=new WeakMap(),queue=[];let queued=false;
+ function create({makeCanvas=()=>document.createElement('canvas'),loadImage=src=>new Promise((resolve,reject)=>{const image=new Image();image.crossOrigin='anonymous';image.onload=()=>resolve(image);image.onerror=reject;image.src=src;}),schedule=fn=>setTimeout(fn,0),maxAssets=96,isEnabled=()=>true}={}){
+  const cache=new Map(),applied=new WeakMap(),queue=[];let queued=false;
   const srcOf=image=>image?.src||'';
   function read(image){
    const scale=MAX_SIDE/Math.max(image.naturalWidth,image.naturalHeight),w=Math.max(1,Math.round(image.naturalWidth*scale)),h=Math.max(1,Math.round(image.naturalHeight*scale)),canvas=makeCanvas();
@@ -202,24 +169,7 @@
     token.dataset.selectionOutline='true';
    });
   }
-  function updateTrace(token,settings,faction,image=token.querySelector('.token__image')){
-   if(!settings.enabled)return;
-   const src=srcOf(image),color=traceColor(settings,faction),thickness=settings.thickness;
-   let state=traced.get(token);const key=JSON.stringify([src,color,thickness]);
-   if(state?.key===key)return;
-   let node=state?.node||token.querySelector('.token__trace');
-   if(!node){node=makeTraceNode();token.append(node);}
-   node.style.setProperty('--trace-color',color);node.style.setProperty('--trace-thickness',thickness+'px');
-   if(state?.src!==src){delete node.dataset.ready;node.style.removeProperty('--trace-image');}
-   if(!src||!image?.complete||!image.naturalWidth){traced.delete(token);return;}
-   state={src,key,node};traced.set(token,state);
-   request(src,image).then(outline=>{
-    if(traced.get(token)!==state||srcOf(token.querySelector('.token__image'))!==src||!outline)return;
-    const art=traceArtwork(outline,color,thickness,makeCanvas);
-    node.style.setProperty('--trace-image',art.url);node.style.setProperty('--trace-width',art.displayWidth+'%');node.style.setProperty('--trace-height',art.displayHeight+'%');node.dataset.ready='true';
-   });
-  }
-  return {update,updateTrace};
+  return {update};
  }
- const api={makeOutline,svgUrl,create,DEFAULT_TRACE,traceSettings,traceColor,traceMetrics,traceArtwork};if(typeof module==='object')module.exports=api;else root.TokenSelectionOutline=api;
+ const api={makeOutline,svgUrl,create};if(typeof module==='object')module.exports=api;else root.TokenSelectionOutline=api;
 })(globalThis);

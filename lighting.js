@@ -1348,11 +1348,11 @@ function create(o){
    if(!image?.complete||!image.naturalWidth||!image.naturalHeight||(shadowLights.some(l=>!staticShadows(l))&&shadowRenderer?.mayAnimate?.(image))){cameraRaster.request(null);return;}
    const rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
    const life=parseFloat(token.style.getPropertyValue('--token-life-remaining')||'100');
-   art.push({image,rect,rotation:Number(token.dataset.rotation)||0,damage:showDamage?clamp(1-life/100,0,1):0});
+   art.push({image,rect,rotation:Number(token.dataset.rotation)||0,damage:showDamage?clamp(1-life/100,0,1):0,trace:o.tokenTrace?.(token)||null});
   }
   if(!art.length){cameraRaster.request(null);return;}
   const dropShadow=!shadowLights.length;
-  const key=JSON.stringify([sceneId,world,texture?.url,dropShadow,art.map(({image,rect,damage,rotation})=>[image.currentSrc||image.src,image.naturalWidth,image.naturalHeight,rect,damage,rotation])]);
+  const key=JSON.stringify([sceneId,world,texture?.url,dropShadow,art.map(({image,rect,damage,rotation,trace})=>[image.currentSrc||image.src,image.naturalWidth,image.naturalHeight,rect,damage,rotation,trace])]);
   cameraRaster.request({key,world,tokens:art,textureUrl:texture?.url||null,dropShadow});
  }
  function render(time=0){

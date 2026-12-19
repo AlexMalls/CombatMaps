@@ -849,20 +849,6 @@
       background-repeat: no-repeat;
       transition: none;
     }
-    /* Persistent shared trace, independent of local selection and lighting. */
-    .token__trace {
-      display: none; position: absolute; inset: -2px; z-index: 1; pointer-events: none;
-      border: var(--trace-thickness, 2px) dashed var(--trace-color, #cfffe8);
-      border-radius: .25rem; opacity: var(--token-trace-opacity, .85);
-    }
-    .workspace-layers[data-token-trace="true"] .token__trace { display: block; }
-    .token__trace[data-ready="true"] {
-      inset: auto; left: 50%; top: 50%; width: var(--trace-width); height: var(--trace-height);
-      transform: translate(-50%, -50%) rotate(var(--token-rotation, 0deg));
-      background: var(--trace-image) center / 100% 100% no-repeat; border: 0; border-radius: 0;
-    }
-    /* Selection remains legible above the shared dash. */
-    [data-type="token"][data-selected="true"]::after { z-index: 2; }
     .trace-editor { width: min(23rem, calc(100vw - 1.5rem)); }
     .trace-editor__fields { display: grid; gap: var(--space-3); padding: var(--space-4); overflow: auto; }
     .trace-editor__fields label { font-size: var(--font-size-label); }
@@ -870,7 +856,7 @@
     .trace-editor__row[hidden] { display: none; }
     .trace-editor input[type="color"] { width: 3rem; height: 2rem; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-control); }
     .trace-editor__sample { display: flex; align-items: center; gap: var(--space-3); background: var(--color-surface-inset); border: 1px solid var(--color-border); border-radius: var(--radius-control); padding: var(--space-3); }
-    .trace-editor__sample span { flex: 1; min-height: 1.5rem; border: 2px dashed; border-radius: .25rem; background: transparent; }
+    .trace-editor__sample span { flex: 1; min-height: 1.5rem; border: 2px solid; border-radius: 0; background: transparent; }
     .trace-editor__sample span[hidden] { display: none; }
     .token__resize-handle {
       position: absolute;
@@ -1537,7 +1523,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=autoformation16">
+  <link rel="stylesheet" href="lighting.css?v=livecontour18">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1722,7 +1708,7 @@
           <label><input type="radio" name="token-selection-style" value="square"> Quadrada</label>
         </div>
       </fieldset>
-      <button id="token-trace-open" type="button" aria-haspopup="dialog" aria-controls="token-trace-editor" data-master-only hidden>Tracejado</button>
+      <button id="token-trace-open" type="button" aria-haspopup="dialog" aria-controls="token-trace-editor" data-master-only hidden>Contorno dos tokens</button>
       <label class="ui-check" for="debug-enabled" data-master-only>
         <span>Debug</span>
         <input id="debug-enabled" type="checkbox" checked>
@@ -1760,18 +1746,18 @@
 
 <dialog id="token-trace-editor" class="scene-editor trace-editor" aria-labelledby="token-trace-title">
     <header class="asset-explorer__header">
-      <h2 id="token-trace-title">Tracejado</h2>
-      <button id="token-trace-close" class="asset-explorer__close" type="button" aria-label="Fechar configurações do tracejado"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+      <h2 id="token-trace-title">Contorno dos tokens</h2>
+      <button id="token-trace-close" class="asset-explorer__close" type="button" aria-label="Fechar configurações do contorno"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
     </header>
     <section class="trace-editor__fields">
-      <label class="ui-check" for="token-trace-enabled"><span>Ativar tracejado</span><input id="token-trace-enabled" type="checkbox"></label>
+      <label class="ui-check" for="token-trace-enabled"><span>Ativar contorno</span><input id="token-trace-enabled" type="checkbox"></label>
       <label class="ui-check" for="token-trace-differentiate"><span>Diferenciar inimigos</span><input id="token-trace-differentiate" type="checkbox"></label>
       <label class="trace-editor__row" for="token-trace-color"><span id="token-trace-color-label">Cor</span><input id="token-trace-color" type="color" value="#cfffe8"></label>
       <label id="token-trace-enemy-row" class="trace-editor__row" for="token-trace-enemy-color" hidden><span>Cor dos inimigos</span><input id="token-trace-enemy-color" type="color" value="#ff7777"></label>
       <label class="trace-editor__row" for="token-trace-thickness"><span>Espessura</span><output id="token-trace-thickness-value" for="token-trace-thickness">2</output></label>
       <input id="token-trace-thickness" type="range" min="1" max="6" step="1" value="2" aria-label="Espessura">
       <label class="trace-editor__row" for="token-trace-opacity"><span>Opacidade</span><output id="token-trace-opacity-value" for="token-trace-opacity">85%</output></label>
-      <input id="token-trace-opacity" type="range" min="0" max="100" step="1" value="85" aria-label="Opacidade do tracejado">
+      <input id="token-trace-opacity" type="range" min="0" max="100" step="1" value="85" aria-label="Opacidade do contorno">
       <div class="trace-editor__sample" aria-hidden="true"><span id="token-trace-sample-ally"></span><span id="token-trace-sample-enemy" hidden></span></div>
     </section>
     <footer class="scene-editor__footer"><button id="token-trace-cancel" type="button">Cancelar</button><button id="token-trace-apply" class="ui-button--primary" type="button">Aplicar a todos</button></footer>
@@ -2074,14 +2060,15 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js?v=selection-style1"></script>
-  <script src="camera-raster.js?v=autoformation16"></script>
+  <script src="camera-raster.js?v=livecontour18"></script>
   <script src="animated-shadow.js?v=autoformation16"></script>
-  <script src="lighting-worker-client.js?v=autoformation16"></script>
-  <script src="lighting.js?v=autoformation16"></script>
+  <script src="lighting-worker-client.js?v=livecontour18"></script>
+  <script src="lighting.js?v=livecontour18"></script>
   <script src="project-store.js?v=tokentrace17"></script>
   <script src="realtime-project.js?v=tokentrace17"></script>
   <script src="token-motion.js?v=motion3"></script>
-  <script src="token-selection-outline.js?v=tokentrace17"></script>
+  <script src="token-selection-outline.js?v=livecontour18"></script>
+  <script src="token-contour.js?v=livecontour18"></script>
   <script src="mass-movement-raster.js?v=1"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
@@ -2253,12 +2240,13 @@
       const selectionOutline = window.TokenSelectionOutline.create({
         isEnabled: () => document.documentElement.dataset.tokenSelectionStyle !== "square"
       });
+      const tokenContour = window.TokenContour.create();
       let tokenTraceSettings = null;
       const tokenTraceEditor = document.getElementById("token-trace-editor");
       workspaceLayers.addEventListener("load", event => {
         if (event.target.matches?.(".token__image")) {
           const token = event.target.closest('[data-type="token"]');
-          if (token) { selectionOutline.update(token); refreshTokenTrace(token, event.target); }
+          if (token) selectionOutline.update(token);
         }
       }, true);
       const lasso = document.getElementById("token-lasso");
@@ -5401,7 +5389,7 @@
 
         // Só libera a pintura depois de left/top/width/height e da escala nativa estarem definidos.
         token.dataset.positioned = "true";
-        if (typeof refreshTokenTrace === "function") refreshTokenTrace(token, image);
+        if (typeof refreshTokenTrace === "function") refreshTokenTrace(token, tokenPixels);
         if(changed&&typeof lightingController!=="undefined")lightingController?.schedule();
       }
 
@@ -7847,24 +7835,25 @@
         apply: applyWorkspaceLayout
       });
 
-      function refreshTokenTrace(token, image) {
+      function refreshTokenTrace(token, tokenPixels = Number(token.dataset.gridSize || 1) * state.size) {
         if (!tokenTraceSettings?.enabled) return;
-        selectionOutline.updateTrace(token, tokenTraceSettings, TOKEN_TYPES[token.dataset.tokenType]?.faction || "ally", image);
+        tokenContour.update(token, tokenTraceSettings, TOKEN_TYPES[token.dataset.tokenType]?.faction || "ally", tokenPixels);
       }
 
       function setTokenTraceSettings(value) {
-        tokenTraceSettings = value ? TokenSelectionOutline.traceSettings(value) : null;
-        const settings = tokenTraceSettings || TokenSelectionOutline.DEFAULT_TRACE;
-        workspaceLayers.dataset.tokenTrace = String(settings.enabled);
-        workspaceLayers.style.setProperty("--token-trace-opacity", String(settings.opacity / 100));
+        tokenTraceSettings = value ? TokenContour.traceSettings(value) : null;
+        const settings = tokenTraceSettings || TokenContour.DEFAULT_TRACE;
+        workspaceLayers.dataset.tokenTrace = String(settings.enabled && settings.opacity > 0);
+        tokenContour.configure(settings);
         const button = document.getElementById("token-trace-open");
-        button.textContent = settings.enabled ? "Tracejado · Ativado" : "Tracejado";
+        button.textContent = settings.enabled ? "Contorno dos tokens · Ativado" : "Contorno dos tokens";
         if (settings.enabled) tokens.forEach(token => refreshTokenTrace(token));
+        if (typeof lightingController !== "undefined") lightingController?.refresh();
       }
 
       function readTokenTraceEditor() {
         const by = id => document.getElementById("token-trace-" + id);
-        return TokenSelectionOutline.traceSettings({ enabled: by("enabled").checked, differentiate: by("differentiate").checked, color: by("color").value, enemyColor: by("enemy-color").value, thickness: Number(by("thickness").value), opacity: Number(by("opacity").value) });
+        return TokenContour.traceSettings({ enabled: by("enabled").checked, differentiate: by("differentiate").checked, color: by("color").value, enemyColor: by("enemy-color").value, thickness: Number(by("thickness").value), opacity: Number(by("opacity").value) });
       }
 
       function updateTokenTracePreview() {
@@ -7881,7 +7870,7 @@
 
       function openTokenTraceEditor() {
         if (browserPreferences.role !== "master" || !isMasterMode() || tokenTraceEditor.open) return;
-        const settings = tokenTraceSettings || TokenSelectionOutline.DEFAULT_TRACE, by = id => document.getElementById("token-trace-" + id);
+        const settings = tokenTraceSettings || TokenContour.DEFAULT_TRACE, by = id => document.getElementById("token-trace-" + id);
         by("enabled").checked = settings.enabled; by("differentiate").checked = settings.differentiate;
         by("color").value = settings.color; by("enemy-color").value = settings.enemyColor;
         by("thickness").value = String(settings.thickness); by("opacity").value = String(settings.opacity);
@@ -8883,7 +8872,7 @@
       lightingController=CombatLighting.create({
         dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),cylindricalPalette:document.getElementById("light-cylindrical"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),shadowCanvas:document.getElementById("scene-shadow-overlay"),detailShadowCanvas:document.getElementById("scene-shadow-detail"),workspace:workspaceLayers,viewport:cameraViewport,
         canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
-        getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,tokenShadowMode:token=>TOKEN_TYPES[getTokenInfo(token)?.typeId]?.shadowMode||"auto",visualTokenRect:tokenMotion.visual,tokenMoving:tokenMotion.active,lowPower:()=>touchCapable&&(matchMedia("(pointer: coarse)").matches||navigator.maxTouchPoints>1&&/iPad|iPhone|Macintosh|Android/i.test(navigator.userAgent)),
+        getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,tokenShadowMode:token=>TOKEN_TYPES[getTokenInfo(token)?.typeId]?.shadowMode||"auto",tokenTrace:token=>TokenContour.traceSpec(tokenTraceSettings,TOKEN_TYPES[token.dataset.tokenType]?.faction),visualTokenRect:tokenMotion.visual,tokenMoving:tokenMotion.active,lowPower:()=>touchCapable&&(matchMedia("(pointer: coarse)").matches||navigator.maxTouchPoints>1&&/iPad|iPhone|Macintosh|Android/i.test(navigator.userAgent)),
         toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
         tokenOpen:()=>state.tokenDockOpen,setTokenOpen:setTokenDockOpen,closeSceneDock:()=>setSceneDockOpen(false)
       });
