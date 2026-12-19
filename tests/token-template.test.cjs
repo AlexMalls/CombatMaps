@@ -60,3 +60,8 @@ test('template rotation is a preview-only operation, saved independently without
  const type=c.TOKEN_TYPES['custom-1'];assert.equal(type.rotation,90);assert.equal(type.shadowMode,'top-down');assert.equal(type.image,url);
  c.openTokenTemplateEditor('custom-1');assert.equal(c.tokenTemplateState.draft.rotation,90);
 });
+
+test('token faction defaults to ally, persists enemy, and can be changed on an existing model',()=>{
+ const c=setup();c.openTokenTemplateEditor();assert.equal(c.tokenTemplateState.draft.faction,'ally');c.select('unit.webp','image/webp');c.images[0].onload();c.tokenTemplateState.draft.faction='enemy';assert.equal(c.confirmTokenTemplate(),true);
+ assert.equal(c.TOKEN_TYPES['custom-1'].faction,'enemy');c.openTokenTemplateEditor('custom-1');assert.equal(c.tokenTemplateState.draft.faction,'enemy');c.tokenTemplateState.draft.faction='ally';assert.equal(c.confirmTokenTemplate(),true);assert.equal(c.TOKEN_TYPES['custom-1'].faction,'ally');
+});

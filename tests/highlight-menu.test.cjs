@@ -24,5 +24,5 @@ test('animation and secondary pointers cannot start a submenu hold',()=>{
  const {c,timers}=setup();c.beginHighlightToolPress({isPrimary:false,button:0});assert.equal(timers.size,0);c.state.isMoving=true;c.beginHighlightToolPress({isPrimary:true,button:0});assert.equal(timers.size,0);c.selectHighlightShape('cone');assert.equal(c.state.highlightShape,'path');
 });
 test('shape choices are exactly four and close icons use centered vector paths',()=>{
- const menu=html.match(/<div id="highlight-shapes"[\s\S]*?<\/div>/)[0];assert.equal((menu.match(/data-highlight-shape=/g)||[]).length,4);assert.equal((html.match(/class="asset-explorer__close"[^>]*>[\s\S]*?<\/button>/g)||[]).filter(button=>button.includes('<svg')).length,6);assert.ok(!html.includes('>×</button>'));assert.match(source('renderAssetExplorerContent'),/M12 5v14M5 12h14/);
+ const menu=html.match(/<div id="highlight-shapes"[\s\S]*?<\/div>/)[0];assert.equal((menu.match(/data-highlight-shape=/g)||[]).length,4);assert.equal((html.match(/class="asset-explorer__close"[^>]*>[\s\S]*?<\/button>/g)||[]).filter(button=>button.includes('<svg')).length,7);assert.ok(!html.includes('>×</button>'));assert.match(source('renderAssetExplorerContent'),/M12 5v14M5 12h14/);
 });

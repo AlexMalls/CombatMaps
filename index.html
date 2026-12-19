@@ -849,6 +849,29 @@
       background-repeat: no-repeat;
       transition: none;
     }
+    /* Persistent shared trace, independent of local selection and lighting. */
+    .token__trace {
+      display: none; position: absolute; inset: -2px; z-index: 1; pointer-events: none;
+      border: var(--trace-thickness, 2px) dashed var(--trace-color, #cfffe8);
+      border-radius: .25rem; opacity: var(--token-trace-opacity, .85);
+    }
+    .workspace-layers[data-token-trace="true"] .token__trace { display: block; }
+    .token__trace[data-ready="true"] {
+      inset: auto; left: 50%; top: 50%; width: var(--trace-width); height: var(--trace-height);
+      transform: translate(-50%, -50%) rotate(var(--token-rotation, 0deg));
+      background: var(--trace-image) center / 100% 100% no-repeat; border: 0; border-radius: 0;
+    }
+    /* Selection remains legible above the shared dash. */
+    [data-type="token"][data-selected="true"]::after { z-index: 2; }
+    .trace-editor { width: min(23rem, calc(100vw - 1.5rem)); }
+    .trace-editor__fields { display: grid; gap: var(--space-3); padding: var(--space-4); overflow: auto; }
+    .trace-editor__fields label { font-size: var(--font-size-label); }
+    .trace-editor__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+    .trace-editor__row[hidden] { display: none; }
+    .trace-editor input[type="color"] { width: 3rem; height: 2rem; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-control); }
+    .trace-editor__sample { display: flex; align-items: center; gap: var(--space-3); background: var(--color-surface-inset); border: 1px solid var(--color-border); border-radius: var(--radius-control); padding: var(--space-3); }
+    .trace-editor__sample span { flex: 1; min-height: 1.5rem; border: 2px dashed; border-radius: .25rem; background: transparent; }
+    .trace-editor__sample span[hidden] { display: none; }
     .token__resize-handle {
       position: absolute;
       z-index: 2;
@@ -1699,6 +1722,7 @@
           <label><input type="radio" name="token-selection-style" value="square"> Quadrada</label>
         </div>
       </fieldset>
+      <button id="token-trace-open" type="button" aria-haspopup="dialog" aria-controls="token-trace-editor" data-master-only hidden>Tracejado</button>
       <label class="ui-check" for="debug-enabled" data-master-only>
         <span>Debug</span>
         <input id="debug-enabled" type="checkbox" checked>
@@ -1733,6 +1757,25 @@
       </section>
     </section>
   </aside>
+
+<dialog id="token-trace-editor" class="scene-editor trace-editor" aria-labelledby="token-trace-title">
+    <header class="asset-explorer__header">
+      <h2 id="token-trace-title">Tracejado</h2>
+      <button id="token-trace-close" class="asset-explorer__close" type="button" aria-label="Fechar configurações do tracejado"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+    </header>
+    <section class="trace-editor__fields">
+      <label class="ui-check" for="token-trace-enabled"><span>Ativar tracejado</span><input id="token-trace-enabled" type="checkbox"></label>
+      <label class="ui-check" for="token-trace-differentiate"><span>Diferenciar inimigos</span><input id="token-trace-differentiate" type="checkbox"></label>
+      <label class="trace-editor__row" for="token-trace-color"><span id="token-trace-color-label">Cor</span><input id="token-trace-color" type="color" value="#cfffe8"></label>
+      <label id="token-trace-enemy-row" class="trace-editor__row" for="token-trace-enemy-color" hidden><span>Cor dos inimigos</span><input id="token-trace-enemy-color" type="color" value="#ff7777"></label>
+      <label class="trace-editor__row" for="token-trace-thickness"><span>Espessura</span><output id="token-trace-thickness-value" for="token-trace-thickness">2</output></label>
+      <input id="token-trace-thickness" type="range" min="1" max="6" step="1" value="2" aria-label="Espessura">
+      <label class="trace-editor__row" for="token-trace-opacity"><span>Opacidade</span><output id="token-trace-opacity-value" for="token-trace-opacity">85%</output></label>
+      <input id="token-trace-opacity" type="range" min="0" max="100" step="1" value="85" aria-label="Opacidade do tracejado">
+      <div class="trace-editor__sample" aria-hidden="true"><span id="token-trace-sample-ally"></span><span id="token-trace-sample-enemy" hidden></span></div>
+    </section>
+    <footer class="scene-editor__footer"><button id="token-trace-cancel" type="button">Cancelar</button><button id="token-trace-apply" class="ui-button--primary" type="button">Aplicar a todos</button></footer>
+  </dialog>
 
 <aside id="grid-settings" class="corner-settings corner-settings--bottom-right grid-settings" data-open="false" aria-label="Controles do grid">
     <button id="grid-trigger" class="ui-button--icon corner-settings__trigger grid-settings__trigger" type="button"
@@ -1965,6 +2008,8 @@
               <output id="token-template-rotation" aria-live="polite">0°</output>
               <button id="token-template-rotate-right" type="button" aria-label="Rotacionar 90 graus à direita"><svg class="token-rotate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 .1 5"/></svg></button>
             </div>
+            <label for="token-template-faction">Classificação</label>
+            <select id="token-template-faction"><option value="ally">Aliado</option><option value="enemy">Inimigo</option></select>
             <label for="token-template-shadow-mode">Projeção da sombra</label>
             <select id="token-template-shadow-mode"><option value="auto">Automática</option><option value="upright">Figura / formação</option><option value="top-down">Vista superior</option></select>
             <label for="token-template-life">Vida inicial</label>
@@ -2033,10 +2078,10 @@
   <script src="animated-shadow.js?v=autoformation16"></script>
   <script src="lighting-worker-client.js?v=autoformation16"></script>
   <script src="lighting.js?v=autoformation16"></script>
-  <script src="project-store.js?v=autoformation16"></script>
-  <script src="realtime-project.js?v=catalog-delete1"></script>
+  <script src="project-store.js?v=tokentrace17"></script>
+  <script src="realtime-project.js?v=tokentrace17"></script>
   <script src="token-motion.js?v=motion3"></script>
-  <script src="token-selection-outline.js?v=outline4"></script>
+  <script src="token-selection-outline.js?v=tokentrace17"></script>
   <script src="mass-movement-raster.js?v=1"></script>
   <script type="text/javascript">
 // Local-only interpolation: no Firebase writes or changes to authoritative grid coordinates.
@@ -2208,10 +2253,12 @@
       const selectionOutline = window.TokenSelectionOutline.create({
         isEnabled: () => document.documentElement.dataset.tokenSelectionStyle !== "square"
       });
+      let tokenTraceSettings = null;
+      const tokenTraceEditor = document.getElementById("token-trace-editor");
       workspaceLayers.addEventListener("load", event => {
         if (event.target.matches?.(".token__image")) {
           const token = event.target.closest('[data-type="token"]');
-          if (token) selectionOutline.update(token);
+          if (token) { selectionOutline.update(token); refreshTokenTrace(token, event.target); }
         }
       }, true);
       const lasso = document.getElementById("token-lasso");
@@ -3407,7 +3454,7 @@
         cancelWorkspaceGestures("novo tipo de token");
         const type = typeId ? TOKEN_TYPES[typeId] : null;
         if (typeId && !type) return;
-        tokenTemplateState.draft = { typeId, image: type?.image || "", ownsImage: false, fileName: type?.fileName || type?.image.split("/").pop() || "", fileSize: type?.fileSize || 0, loading: false, rotation: type?.rotation ?? 0, shadowMode: type?.shadowMode ?? "auto" };
+        tokenTemplateState.draft = { typeId, image: type?.image || "", ownsImage: false, fileName: type?.fileName || type?.image.split("/").pop() || "", fileSize: type?.fileSize || 0, loading: false, rotation: type?.rotation ?? 0, shadowMode: type?.shadowMode ?? "auto", faction: type?.faction === "enemy" ? "enemy" : "ally" };
         tokenTemplateTitle.textContent = type ? "Editar token" : "Novo token";
         tokenTemplateConfirm.textContent = type ? "Salvar alterações" : "Criar token";
         tokenTemplateName.value = type?.name || "";
@@ -3425,6 +3472,7 @@
         tokenTemplateSizeControl.set(type?.gridSize || 1);
         updateTokenTemplateOrientation();
         document.getElementById("token-template-shadow-mode").value = tokenTemplateState.draft.shadowMode;
+        document.getElementById("token-template-faction").value = tokenTemplateState.draft.faction;
         tokenTemplateEditor.showModal();
       }
 
@@ -3534,7 +3582,8 @@
         const id = draft.typeId || uniqueAssetId(`custom-${nextTokenTypeId++}`);
         const previous = TOKEN_TYPES[id];
         const name = tokenTemplateName.value.trim() || draft.fileName.replace(/\.[^.]+$/, "") || "Token";
-        TOKEN_TYPES[id] = Object.freeze({ id, instancePrefix: previous?.instancePrefix || id.split("~")[0], name, image: draft.image, fileName: draft.fileName, fileSize: draft.fileSize, gridSize: tokenTemplateSettings.size, maxLife, status: tokenTemplateStatus.value.trim() || "Normal", rotation: draft.rotation, shadowMode: draft.shadowMode });
+        TOKEN_TYPES[id] = Object.freeze({ id, instancePrefix: previous?.instancePrefix || id.split("~")[0], name, image: draft.image, fileName: draft.fileName, fileSize: draft.fileSize, gridSize: tokenTemplateSettings.size, maxLife, status: tokenTemplateStatus.value.trim() || "Normal", rotation: draft.rotation, shadowMode: draft.shadowMode, faction: draft.faction === "enemy" ? "enemy" : "ally" });
+        if (typeof refreshTokenTrace === "function") tokens.forEach(token => { if (token.dataset.tokenType === id) refreshTokenTrace(token); });
         if (typeof lightingController !== "undefined") lightingController?.refresh();
         if (draft.ownsImage) explorerState.fileSizes.set(draft.image, Promise.resolve(draft.fileSize));
         draft.image = ""; // A URL pertence agora ao catálogo e às instâncias do token.
@@ -4086,6 +4135,7 @@
           setSceneDockOpen(false, { restoreFocus: false });
           closeSceneEditor({ restoreFocus: false });
           closeTokenTemplateEditor({ restoreFocus: false });
+          if (typeof tokenTraceEditor !== "undefined" && tokenTraceEditor.open) tokenTraceEditor.close();
           closeStatusEditor();
           closeAssetExplorer({ restoreFocus: false });
           if (masterMenu.contains(document.activeElement)) masterModeCheckbox.focus({ preventScroll: true });
@@ -4593,6 +4643,9 @@
       tokenTemplateEditImage.addEventListener("click", openTokenImageEditor);
       document.getElementById("token-template-rotate-left").addEventListener("click", () => updateTokenTemplateOrientation(-90));
       document.getElementById("token-template-rotate-right").addEventListener("click", () => updateTokenTemplateOrientation(90));
+      document.getElementById("token-template-faction").addEventListener("change", event => {
+        if (tokenTemplateState.draft) tokenTemplateState.draft.faction = event.target.value === "enemy" ? "enemy" : "ally";
+      });
       document.getElementById("token-template-shadow-mode").addEventListener("change", event => {
         if (tokenTemplateState.draft) tokenTemplateState.draft.shadowMode = event.target.value;
       });
@@ -5348,6 +5401,7 @@
 
         // Só libera a pintura depois de left/top/width/height e da escala nativa estarem definidos.
         token.dataset.positioned = "true";
+        if (typeof refreshTokenTrace === "function") refreshTokenTrace(token, image);
         if(changed&&typeof lightingController!=="undefined")lightingController?.schedule();
       }
 
@@ -5452,6 +5506,7 @@
           scene.grid.distance = current?.grid.distance ?? state.distance;
         }
         project.settings.size = state.size; project.settings.distance = state.distance;
+        if (typeof tokenTraceSettings !== "undefined" && tokenTraceSettings) project.settings.tokenTrace = { ...tokenTraceSettings }; else delete project.settings.tokenTrace;
         return project;
       }
       function syncUserRoleControls() {
@@ -7792,6 +7847,47 @@
         apply: applyWorkspaceLayout
       });
 
+      function refreshTokenTrace(token, image) {
+        if (!tokenTraceSettings?.enabled) return;
+        selectionOutline.updateTrace(token, tokenTraceSettings, TOKEN_TYPES[token.dataset.tokenType]?.faction || "ally", image);
+      }
+
+      function setTokenTraceSettings(value) {
+        tokenTraceSettings = value ? TokenSelectionOutline.traceSettings(value) : null;
+        const settings = tokenTraceSettings || TokenSelectionOutline.DEFAULT_TRACE;
+        workspaceLayers.dataset.tokenTrace = String(settings.enabled);
+        workspaceLayers.style.setProperty("--token-trace-opacity", String(settings.opacity / 100));
+        const button = document.getElementById("token-trace-open");
+        button.textContent = settings.enabled ? "Tracejado · Ativado" : "Tracejado";
+        if (settings.enabled) tokens.forEach(token => refreshTokenTrace(token));
+      }
+
+      function readTokenTraceEditor() {
+        const by = id => document.getElementById("token-trace-" + id);
+        return TokenSelectionOutline.traceSettings({ enabled: by("enabled").checked, differentiate: by("differentiate").checked, color: by("color").value, enemyColor: by("enemy-color").value, thickness: Number(by("thickness").value), opacity: Number(by("opacity").value) });
+      }
+
+      function updateTokenTracePreview() {
+        const settings = readTokenTraceEditor(), by = id => document.getElementById("token-trace-" + id);
+        by("color-label").textContent = settings.differentiate ? "Cor dos aliados" : "Cor";
+        by("enemy-row").hidden = !settings.differentiate;
+        by("thickness-value").textContent = String(settings.thickness);
+        by("opacity-value").textContent = settings.opacity + "%";
+        by("sample-enemy").hidden = !settings.differentiate;
+        for (const [id, color] of [["sample-ally", settings.color], ["sample-enemy", settings.enemyColor]]) {
+          const node = by(id); node.style.borderColor = color; node.style.borderWidth = settings.thickness + "px"; node.style.opacity = settings.enabled ? String(settings.opacity / 100) : "0";
+        }
+      }
+
+      function openTokenTraceEditor() {
+        if (browserPreferences.role !== "master" || !isMasterMode() || tokenTraceEditor.open) return;
+        const settings = tokenTraceSettings || TokenSelectionOutline.DEFAULT_TRACE, by = id => document.getElementById("token-trace-" + id);
+        by("enabled").checked = settings.enabled; by("differentiate").checked = settings.differentiate;
+        by("color").value = settings.color; by("enemy-color").value = settings.enemyColor;
+        by("thickness").value = String(settings.thickness); by("opacity").value = String(settings.opacity);
+        updateTokenTracePreview(); tokenTraceEditor.showModal();
+      }
+
       function setTokenSelectionStyle(value, persist = true) {
         const style = value === "square" ? "square" : "outline";
         document.documentElement.dataset.tokenSelectionStyle = style;
@@ -7861,6 +7957,15 @@
         panel.inert = !state.open;
       }
 
+      document.getElementById("token-trace-open").addEventListener("click", openTokenTraceEditor);
+      tokenTraceEditor.addEventListener("input", updateTokenTracePreview);
+      tokenTraceEditor.addEventListener("change", updateTokenTracePreview);
+      tokenTraceEditor.addEventListener("keydown", event => event.stopPropagation());
+      for (const id of ["token-trace-close", "token-trace-cancel"]) document.getElementById(id).addEventListener("click", () => tokenTraceEditor.close());
+      document.getElementById("token-trace-apply").addEventListener("click", () => {
+        if (browserPreferences.role !== "master" || !isMasterMode() || !tokenTraceEditor.open) return;
+        setTokenTraceSettings(readTokenTraceEditor()); tokenTraceEditor.close();
+      });
       appSettingsTrigger.addEventListener("click", () => setAppSettingsOpen(!state.appSettingsOpen));
       appSettingsTrigger.addEventListener("keydown", event => {
         if (event.key === "ArrowDown") {
@@ -8124,6 +8229,7 @@
         };
         const settings = {};
         ["visible", "absolute", "distance", "opacity", "size", "cameraZoom", "touchMode", "masterMode", "debugEnabled", "blockSensitivity"].forEach(key => settings[key] = state[key]);
+        if (tokenTraceSettings) settings.tokenTrace = { ...tokenTraceSettings };
         const cameraScale = getCameraScale();
         settings.cameraWorldCenter = { x: Math.round((cameraViewport.clientWidth / 2 - state.cameraX) / cameraScale * 1e6) / 1e6, y: Math.round((cameraViewport.clientHeight / 2 - state.cameraY) / cameraScale * 1e6) / 1e6 };
         settings.autosave = document.getElementById("project-autosave").checked;
@@ -8138,6 +8244,7 @@
         cancelWorkspaceGestures("restaurar projeto"); clearGridHighlights(); replaceGridPointMarkersFromData([]); closeAllTokenStatus(); setCommandBarOpen(false);
         [...tokenDeaths.keys()].forEach(cancelTokenDeath);
         tokens.forEach(token => token.remove()); tokens.length = 0; tokenData.clear();
+        setTokenTraceSettings(project.settings.tokenTrace);
         state.selectionOrder = []; state.moveSelectionOrder = [];
         movementHistory.length = movementRedoHistory.length = 0;
         for (const id of Object.keys(TOKEN_TYPES)) delete TOKEN_TYPES[id];
@@ -8186,7 +8293,7 @@
       }
       function realtimeLocalSettings() {
         const settings = snapshotProject().settings;
-        return Object.fromEntries(Object.entries(settings).filter(([key]) => !["visible", "absolute", "distance", "opacity", "size"].includes(key)));
+        return Object.fromEntries(Object.entries(settings).filter(([key]) => !["visible", "absolute", "distance", "opacity", "size", "tokenTrace"].includes(key)));
       }
       function createPersistedToken(saved) {
         const token = buildTokenInstance(saved.typeId, saved), temporaryId = tokenIds.get(token);
@@ -8228,7 +8335,7 @@
             return;
           }
         }
-        const local = Object.fromEntries(Object.entries(before.settings).filter(([key]) => !["visible", "absolute", "distance", "opacity", "size"].includes(key)));
+        const local = Object.fromEntries(Object.entries(before.settings).filter(([key]) => !["visible", "absolute", "distance", "opacity", "size", "tokenTrace"].includes(key)));
         const same = (a, b) => JSON.stringify(RealtimeProject.canonical(a)) === JSON.stringify(RealtimeProject.canonical(b));
         const oldScene = scenes.find(scene => scene.id === activeSceneId), newScene = incoming.scenes.find(scene => scene.id === incoming.activeSceneId);
         if (incoming.activeSceneId !== activeSceneId || !same(oldScene?.canvas, newScene?.canvas)) {
@@ -8295,6 +8402,7 @@
         state.selectionOrder = state.selectionOrder.filter(token => tokens.includes(token));
         state.moveSelectionOrder = state.moveSelectionOrder.filter(token => tokens.includes(token));
         if (!hasSelectedToken()) closeTokenActionMenu();
+        setTokenTraceSettings(incoming.settings.tokenTrace);
         const settings = { ...incoming.settings, ...(newScene?.grid || {}) };
         setVisible(browserPreferences.visible); setAbsolute(settings.absolute ?? false);
         distanceControl.set(settings.distance ?? 1.5); opacityControl.set(browserPreferences.opacity); sizeControl.set(settings.size ?? 48);
@@ -8744,7 +8852,7 @@
       document.addEventListener("pointerdown", () => { persistencePointerDown = true; }, true);
       ["pointerup", "pointercancel"].forEach(type => document.addEventListener(type, () => { persistencePointerDown = false; }, true));
       window.addEventListener("blur", () => { persistencePointerDown = false; });
-      const bridge = { prepareImport: prepareImportedProject, startDemonstrations: startSharedDemonstrations, snapshot: snapshotProject, restore: restoreProject, update: applyRealtimeProject, empty: emptyProject, canReceive: () => !tokenTemplateEditor.open && !sceneEditor.open && !document.getElementById("status-editor").open, stable: () => !sessionEnded && !state.isMoving && !persistencePointerDown, setLoading: loading => { lightingController?.setLoading(loading); workspaceLayers.inert = loading; assetExplorer.inert = loading; tokenDock.inert = loading || !state.tokenDockOpen; sceneDock.inert = loading || !state.sceneDockOpen; } };
+      const bridge = { prepareImport: prepareImportedProject, startDemonstrations: startSharedDemonstrations, snapshot: snapshotProject, restore: restoreProject, update: applyRealtimeProject, empty: emptyProject, canReceive: () => !tokenTraceEditor.open && !tokenTemplateEditor.open && !sceneEditor.open && !document.getElementById("status-editor").open, stable: () => !sessionEnded && !state.isMoving && !persistencePointerDown, setLoading: loading => { lightingController?.setLoading(loading); workspaceLayers.inert = loading; assetExplorer.inert = loading; tokenDock.inert = loading || !state.tokenDockOpen; sceneDock.inert = loading || !state.sceneDockOpen; } };
       const lightMarkers=document.createElement("section");
       lightMarkers.className="lighting-markers";lightMarkers.hidden=true;lightMarkers.setAttribute("aria-label","Posições das fontes de luz");workspaceLayers.append(lightMarkers);
       const lightEditor=document.createElement("section");
