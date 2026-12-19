@@ -5731,8 +5731,12 @@
         setGridPointMarkerList(nextMarkerList);
       }
 
+      function canPlayerSelectToken(token) {
+        return browserPreferences.role !== "player" || TOKEN_TYPES[token.dataset.tokenType]?.faction !== "enemy";
+      }
+
       function selectToken(token) {
-        if (getTokenInfo(token)?.life <= 0) return;
+        if (!canPlayerSelectToken(token) || getTokenInfo(token)?.life <= 0) return;
         if (token.dataset.selected === "true") return;
         debugLog("selection", "token selecionado", { token: token.dataset.tokenId || token.id });
         const previousOrder = getSelectedTokensInNumberOrder();
@@ -5765,7 +5769,7 @@
 
       function selectTokenSet(selectedTokens) {
         const previousOrder = getSelectedTokensInNumberOrder();
-        selectedTokens = selectedTokens.filter(token => !(getTokenInfo(token)?.life <= 0));
+        selectedTokens = selectedTokens.filter(token => canPlayerSelectToken(token) && !(getTokenInfo(token)?.life <= 0));
         const selected = new Set(selectedTokens);
         tokens.forEach(token => setTokenSelected(token, selected.has(token)));
         const preserved = previousOrder.filter(token => selected.has(token));
@@ -6241,6 +6245,7 @@
             return;
           }
           if (getTokenInfo(token)?.life > 0 && !hasPriorityTool()) {
+            if (!canPlayerSelectToken(token)) { event.preventDefault(); openStatusForToken(token); return; }
             event.preventDefault();
             event.stopPropagation();
             if (token.dataset.selected !== "true") selectTokenSet([token]);
@@ -6929,7 +6934,7 @@
       function selectTokensInsideLasso(points) {
         const viewportRect = cameraViewport.getBoundingClientRect();
         const selected = tokens.filter(token => {
-          if (getTokenInfo(token)?.life <= 0) return false;
+          if (!canPlayerSelectToken(token) || getTokenInfo(token)?.life <= 0) return false;
           const rect = token.getBoundingClientRect();
           const center = {
             x: rect.left + rect.width / 2 - viewportRect.left,
@@ -8685,6 +8690,7 @@
       }
       async function submitPlayerMovement(selectedTokens) {
         if (movementSubmitting || browserPreferences.role !== "player" || !browserPreferences.playerName) return;
+        if (selectedTokens.some(token => !canPlayerSelectToken(token))) { movementMessage("Jogadores não podem mover inimigos."); clearTokenSelection(); return; }
         if (!movementStore) { movementMessage("Aguarde a conexão para enviar o movimento."); return; }
         if (!browserPreferences.playerId) browserPreferences = BrowserPreferences.save({ ...browserPreferences, playerId: uniqueAssetId("player") });
         const actorId = browserPreferences.playerId, actorName = browserPreferences.playerName;
