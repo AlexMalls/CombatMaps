@@ -6163,6 +6163,7 @@
         const candidate = tokenTapCandidates.get(pointerId);
         if (!candidate) return;
         tokenTapCandidates.delete(pointerId);
+        if (candidate.dragTokens) candidate.dragTokens.forEach(token => { token.style.translate = ""; });
         window.clearTimeout(candidate.holdTimer);
         releaseTokenPressPointer(candidate);
       }
@@ -6182,7 +6183,7 @@
         };
         tokenTapCandidates.set(event.pointerId, candidate);
         try { token.setPointerCapture?.(event.pointerId); } catch {}
-        candidate.holdTimer = window.setTimeout(() => {
+        if (event.pointerType === "touch") candidate.holdTimer = window.setTimeout(() => {
           if (tokenTapCandidates.get(event.pointerId) !== candidate || !candidate.valid ||
             state.isMoving || hasPriorityTool() || (candidate.pointerType === "touch" && touchDeselectPointers.size > 1)) return;
           candidate.held = true;
@@ -6201,6 +6202,18 @@
         if (dx * dx + dy * dy > TOKEN_TAP_MOVE_TOLERANCE ** 2) {
           candidate.valid = false;
           window.clearTimeout(candidate.holdTimer);
+          if (candidate.pointerType === "mouse" && canPlayerSelectToken(candidate.token)) {
+            if (!candidate.dragTokens) {
+              if (candidate.token.dataset.selected !== "true") selectTokenSet([candidate.token]);
+              candidate.dragTokens = getSelectedTokensInNumberOrder().filter(canPlayerSelectToken);
+              candidate.dragSources = candidate.dragTokens.map(getTokenGridState);
+              closeTokenActionMenu();
+            }
+          }
+        }
+        if (candidate.dragTokens) {
+          const scale = getCameraScale();
+          candidate.dragTokens.forEach(token => { token.style.translate = `${dx / scale}px ${dy / scale}px`; });
         }
       }
 
@@ -6210,6 +6223,22 @@
         const rect = candidate.token.getBoundingClientRect();
         const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
         cancelTokenPress(event.pointerId);
+        if (candidate.dragTokens?.length) {
+          const scale = getCameraScale(), cell = state.size;
+          const dc = Math.round((event.clientX - candidate.startX) / scale / cell);
+          const dr = Math.round((event.clientY - candidate.startY) / scale / cell);
+          if (!dc && !dr) return;
+          const targets = candidate.dragSources.map(source => ({col:source.col + dc,row:source.row + dr,size:source.size}));
+          const occupied = buildMovementOccupancy(new Set(candidate.dragTokens));
+          for (const target of targets) {
+            if (!tokenFits(target.col,target.row,target.size) || occupied.overlaps(target)) return;
+            occupied.add(target);
+          }
+          const groupId = uniqueAssetId("drag");
+          replaceGridPointMarkersFromData(targets.map(target => ({...target,groupId})));
+          executeMoveSelection();
+          return;
+        }
         if (candidate.held) {
           statusLongClickToken = candidate.token;
           statusLongClickUntil = performance.now() + 600;
