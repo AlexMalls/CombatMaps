@@ -90,7 +90,7 @@ test('created units are fully initialized and undo/redo preserve canonical ident
   movementHistory:[],movementRedoHistory:[],MOVEMENT_HISTORY_LIMIT:5,tokenDockStatus:{},
   initializeTokenDamage(t){t.damageInitialized=true},initializeTokenInteraction(t){t.interactionInitialized=true},updateTokenGeometry(t){t.positioned=true},
   updateMovementHistoryUI(){},cancelWorkspaceGestures(){},deselectToken(){},closeTokenStatus(){},updateAllTokens(){},debugLog(){}});
- for(const name of ['registerTokenData','getTokenInfo','buildTokenInstance','createTokenFromType','undoLastMovement','redoLastMovement'])vm.runInContext(source(name),c);
+ for(const name of ['registerTokenData','getTokenInfo','setTokenRotation','buildTokenInstance','createTokenFromType','undoLastMovement','redoLastMovement'])vm.runInContext(source(name),c);
  const t=c.createTokenFromType('soldiers',{col:2,row:2,size:1});assert.ok(t.damageInitialized&&t.interactionInitialized&&t.positioned);assert.equal(t.dataset.selected,'false');
  const info=c.getTokenInfo(t);assert.equal(info.life,10000);assert.equal(info.typeId,'soldiers');assert.equal(c.tokens.length,1);assert.equal(c.movementHistory[0].kind,'spawn');
  assert.equal(c.undoLastMovement(),true);assert.equal(c.tokens.length,0);assert.equal(t.isConnected,false);assert.equal(c.getTokenInfo(t),info);

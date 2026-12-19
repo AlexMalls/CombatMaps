@@ -14,7 +14,7 @@ function renderTokenRaster(canvas,spec,{makeCanvas=()=>document.createElement('c
  const rx=canvas.width/world.width,ry=canvas.height/world.height;
  out.setTransform(rx,0,0,ry,0,0);
  try{
-  for(const {rect,image,damage=0} of tokens){
+  for(const {rect,image,damage=0,rotation=0} of tokens){
    if(!(rect.width>0&&rect.height>0&&image?.complete&&image.naturalWidth&&image.naturalHeight))return false;
    const fit=Math.min(rect.width/image.naturalWidth,rect.height/image.naturalHeight),iw=image.naturalWidth*fit,ih=image.naturalHeight*fit;
    const ix=(rect.width-iw)/2,iy=(rect.height-ih)/2;
@@ -25,8 +25,9 @@ function renderTokenRaster(canvas,spec,{makeCanvas=()=>document.createElement('c
    if(sprite.width!==w)sprite.width=w;if(sprite.height!==h)sprite.height=h;
    if(mask.width!==w)mask.width=w;if(mask.height!==h)mask.height=h;
    const reset=c=>{c.setTransform(1,0,0,1,0,0);c.globalCompositeOperation='source-over';c.globalAlpha=1;c.clearRect(0,0,w,h);c.setTransform(sx,0,0,sy,0,0);};
-   const silhouette=c=>{c.globalCompositeOperation='destination-in';c.drawImage(image,ix,iy,iw,ih);};
-   reset(s);s.drawImage(image,ix,iy,iw,ih);
+   const drawArt=c=>{c.save();if(rotation){c.translate(rect.width/2,rect.height/2);c.rotate(rotation*Math.PI/180);c.translate(-rect.width/2,-rect.height/2);}c.drawImage(image,ix,iy,iw,ih);c.restore();};
+   const silhouette=c=>{c.globalCompositeOperation='destination-in';drawArt(c);};
+   reset(s);drawArt(s);
    if(texture){
     reset(m);m.drawImage(texture,-rect.left,-rect.top,world.width,world.height);silhouette(m);
     s.globalCompositeOperation='soft-light';s.setTransform(1,0,0,1,0,0);s.drawImage(mask,0,0);

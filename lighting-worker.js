@@ -1,7 +1,7 @@
 /* Background renderer: no DOM, no project writes. A failed capability or image
    request returns an error so the page can use its existing compatible engine. */
 'use strict';
-importScripts('lighting.js?v=formationperf13','animated-shadow.js?v=formationperf13');
+importScripts('lighting.js?v=tokenrotation15','animated-shadow.js?v=tokenrotation15');
 const L=self.CombatLighting;
 let renderer,shadowCanvas,detailRenderer,detailCanvas,detailLimit=0,detailAnimations,textureKey='',busy=false,dropDetailPending=false;
 const images=new Map(),detailImages=new Map(),MAX_IMAGES=36;
@@ -48,7 +48,7 @@ self.onmessage=async({data:job})=>{
   // Load unique assets once (sequentially bounded); reuse low-resolution
   // alpha textures rather than transferring every full PNG every frame.
   const tokens=[],now=Date.now();
-  for(const t of job.tokens){const image=await imageFor(t.image),frameImage=t.animationStart!==undefined?animations.frame(image,Math.max(0,now-t.animationStart)):null;tokens.push({rect:t.rect,moving:t.moving,image,frameImage,animationStart:t.animationStart});}
+  for(const t of job.tokens){const image=await imageFor(t.image),frameImage=t.animationStart!==undefined?animations.frame(image,Math.max(0,now-t.animationStart)):null;tokens.push({rect:t.rect,moving:t.moving,rotation:t.rotation,shadowMode:t.shadowMode,image,frameImage,animationStart:t.animationStart});}
   const changed=renderer.render(job.lights,tokens,job.view,job.lightingKey,{cacheCasts:job.cacheCasts});
   const hidden=!!shadowCanvas.hidden,bitmap=changed===false||hidden?null:shadowCanvas.transferToImageBitmap();
   const message={type:'frame',id:job.id,epoch:job.epoch,view:job.view,hidden,bitmap,unchanged:changed===false,normalBlend:!!shadowCanvas.shadowNormalBlend};

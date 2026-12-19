@@ -775,7 +775,7 @@
       max-width: none;
       max-height: none;
       object-fit: contain;
-      transform: translate(-50%, -50%) scale(var(--token-native-fit, 1));
+      transform: translate(-50%, -50%) scale(var(--token-native-fit, 1)) rotate(var(--token-rotation, 0deg));
       transform-origin: center center;
       image-rendering: auto;
       pointer-events: none;
@@ -795,9 +795,13 @@
       -webkit-mask-size: contain; mask-size: contain;
       -webkit-mask-position: center; mask-position: center;
       -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; mask-mode: alpha;
+      transform: rotate(var(--token-rotation, 0deg));
       clip-path: inset(var(--token-life-remaining, 100%) 0 0);
       transition: clip-path var(--duration-normal) var(--ease-interface);
     }
+    [data-rotation="90"] .token__damage { clip-path: inset(0 0 0 var(--token-life-remaining, 100%)); }
+    [data-rotation="180"] .token__damage { clip-path: inset(0 0 var(--token-life-remaining, 100%) 0); }
+    [data-rotation="270"] .token__damage { clip-path: inset(0 var(--token-life-remaining, 100%) 0 0); }
     html[data-show-token-damage="false"] .token__damage { visibility: hidden; }
     [data-type="token"]::before {
       content: attr(data-selection-number);
@@ -835,7 +839,7 @@
       left: 50%; top: 50%;
       width: var(--token-outline-width);
       height: var(--token-outline-height);
-      transform: translate(-50%, -50%);
+      transform: translate(-50%, -50%) rotate(var(--token-rotation, 0deg));
       border: 0;
       border-radius: 0;
       box-shadow: none;
@@ -1039,6 +1043,7 @@
       position: absolute;
       z-index: calc(var(--z-controls) + 2);
       min-width: 9rem;
+      max-width: calc(100% - 24px); max-height: calc(100% - 24px); overflow-y: auto;
       padding: var(--space-3);
       display: grid;
       gap: var(--space-2);
@@ -1051,6 +1056,7 @@
     }
     /* No desktop, "Mover" continua clicável para explicar visualmente o que falta,
        mas mantém aparência inativa e não reage ao hover. */
+    .token-rotate-icon { width: 1rem; height: 1rem; flex: none; }
     .token-action-menu__item[data-incomplete="true"] {
       opacity: 0.46;
       color: var(--color-disabled-text);
@@ -1413,7 +1419,11 @@
       .image-editor__options section { flex: 0 0 13rem; padding-bottom: 0; margin-bottom: 0; border-bottom: 0; }
       .image-editor__tools button { font-size: .65rem; min-height: 1.8rem; }
     }
-    .token-template__preview { display: block; width: 100%; max-height: 45vh; object-fit: contain; }
+    .token-template__preview { display: block; width: min(100%, 45vh); aspect-ratio: 1; object-fit: contain; }
+    .token-template__rotation { display: flex; align-items: center; gap: var(--space-2); }
+    .token-template__rotation button { flex: 1; }
+    .token-template__rotation output { min-width: 3rem; text-align: center; }
+    .token-template-editor .scene-editor__preview-pane { overflow: hidden; }
     .scene-editor[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
     .scene-editor__body { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; min-height: 0; overflow: auto; }
     .scene-editor .asset-explorer__header { cursor: default; touch-action: auto; }
@@ -1504,7 +1514,7 @@
     #project-save-state { font-size:.8rem; overflow-wrap:anywhere; }
   </style>
   <link rel="stylesheet" href="command-bar.css">
-  <link rel="stylesheet" href="lighting.css?v=formationperf13">
+  <link rel="stylesheet" href="lighting.css?v=tokenrotation15">
 <style>
 #movement-requests { position:fixed; right:14px; top:90px; width:min(330px,calc(100vw - 28px)); max-height:65vh; overflow:auto; z-index:45; padding:14px; border:1px solid #52696b; border-radius:14px; background:#17272bf2; color:#e9f0ee; box-shadow:0 10px 35px #0006; }
 #movement-requests[hidden],#movement-request-notice[hidden] { display:none; }
@@ -1583,6 +1593,8 @@
       <section id="token-action-menu" class="ui-panel token-action-menu" role="menu" aria-label="Ações dos tokens selecionados" hidden>
         <button id="token-action-move" class="ui-button token-action-menu__item" type="button" role="menuitem">Mover</button>
         <button id="token-action-status" class="ui-button token-action-menu__item" type="button" role="menuitem">Status</button>
+        <button id="token-action-rotate-left" class="ui-button token-action-menu__item" type="button" role="menuitem" data-master-only hidden><svg class="token-rotate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:scaleX(-1)"><path d="M20 4v6h-6M20 10a8 8 0 1 0 .1 5"/></svg> Rotacionar 90° à esquerda</button>
+        <button id="token-action-rotate-right" class="ui-button token-action-menu__item" type="button" role="menuitem" data-master-only hidden><svg class="token-rotate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 .1 5"/></svg> Rotacionar 90° à direita</button>
         <button id="token-action-delete" class="ui-button token-action-menu__item" type="button" role="menuitem" aria-keyshortcuts="Delete" data-master-only hidden>Excluir</button>
       </section>
 
@@ -1947,6 +1959,14 @@
             <button id="token-template-edit-image" type="button" disabled>Editar imagem</button>
             <input id="token-template-picker" type="file" accept="image/*" hidden>
             <p id="token-template-file" class="scene-editor__filename">Nenhuma imagem selecionada</p>
+            <label for="token-template-rotation">Orientação padrão</label>
+            <div class="token-template__rotation" role="group" aria-label="Orientação padrão do token">
+              <button id="token-template-rotate-left" type="button" aria-label="Rotacionar 90 graus à esquerda"><svg class="token-rotate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:scaleX(-1)"><path d="M20 4v6h-6M20 10a8 8 0 1 0 .1 5"/></svg></button>
+              <output id="token-template-rotation" aria-live="polite">0°</output>
+              <button id="token-template-rotate-right" type="button" aria-label="Rotacionar 90 graus à direita"><svg class="token-rotate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 .1 5"/></svg></button>
+            </div>
+            <label for="token-template-shadow-mode">Projeção da sombra</label>
+            <select id="token-template-shadow-mode"><option value="auto">Automática</option><option value="upright">Figura / formação</option><option value="top-down">Vista superior</option></select>
             <label for="token-template-life">Vida inicial</label>
             <input id="token-template-life" type="number" min="1" max="1000000000" step="1" value="10000" required>
             <label for="token-template-status">Status inicial</label>
@@ -2009,11 +2029,11 @@
   <script src="fullscreen-controller.js"></script>
   <script src="media-library.js"></script>
   <script src="browser-preferences.js?v=selection-style1"></script>
-  <script src="camera-raster.js?v=formationperf13"></script>
-  <script src="animated-shadow.js?v=formationperf13"></script>
-  <script src="lighting-worker-client.js?v=formationperf13"></script>
-  <script src="lighting.js?v=formationperf13"></script>
-  <script src="project-store.js?v=focal7"></script>
+  <script src="camera-raster.js?v=tokenrotation15"></script>
+  <script src="animated-shadow.js?v=tokenrotation15"></script>
+  <script src="lighting-worker-client.js?v=tokenrotation15"></script>
+  <script src="lighting.js?v=tokenrotation15"></script>
+  <script src="project-store.js?v=tokenrotation15"></script>
   <script src="realtime-project.js?v=catalog-delete1"></script>
   <script src="token-motion.js?v=motion3"></script>
   <script src="token-selection-outline.js?v=outline4"></script>
@@ -2363,7 +2383,7 @@
         if (image) {
           image.removeAttribute("id");
           image.dataset.deathPhase = "puff";
-          Object.assign(image.style, { width:"100%", height:"100%", transform:"translate(-50%, -50%)" });
+          Object.assign(image.style, { width:"100%", height:"100%", transform:`translate(-50%, -50%) rotate(${token.dataset.rotation || 0}deg)` });
           puff.append(image);
         }
         workspaceLayers.append(puff);
@@ -2782,6 +2802,7 @@
           button.setAttribute("aria-label", `Arrastar ${type.name} para o mapa`);
           const image = document.createElement("img");
           image.src = type.image;
+          image.style.transform = `rotate(${type.rotation ?? 0}deg)`;
           image.alt = "";
           image.draggable = false;
           const label = document.createElement("span");
@@ -2826,6 +2847,30 @@
         return id;
       }
 
+      function setTokenRotation(token, value) {
+        const rotation = ((Math.round((Number(value) || 0) / 90) * 90) % 360 + 360) % 360;
+        if (token.dataset.rotation === String(rotation)) return rotation;
+        token.dataset.rotation = String(rotation);
+        token.style?.setProperty("--token-rotation", rotation + "deg");
+        return rotation;
+      }
+
+      function rotateSelectedTokens(delta) {
+        if (!canEditTokenLife() || state.isMoving || hasPriorityTool() || tokenActionMenu.hidden) return false;
+        const selected = getSelectedTokensInNumberOrder().filter(token => token.isConnected && getTokenInfo(token)?.life > 0);
+        if (!selected.length) return false;
+        const items = selected.map(token => {
+          const before = Number(token.dataset.rotation || 0);
+          return { token, before, after: setTokenRotation(token, before + delta) };
+        });
+        movementRedoHistory.length = 0;
+        movementHistory.push({ kind: "rotation", items });
+        if (movementHistory.length > MOVEMENT_HISTORY_LIMIT) movementHistory.shift();
+        lightingController?.refresh();
+        updateMovementHistoryUI();
+        return true;
+      }
+
       function buildTokenInstance(typeId, cell) {
         const type = TOKEN_TYPES[typeId];
         if (!type || !cell) return null;
@@ -2834,6 +2879,7 @@
         token.id = `token-${id}`;
         token.className = "token";
         Object.assign(token.dataset, { type: "token", tokenId: id, tokenType: typeId, gridCol: String(cell.col), gridRow: String(cell.row), gridSize: String(type.gridSize), selected: "false" });
+        setTokenRotation(token, cell.rotation ?? type.rotation ?? 0);
         token.tabIndex = 0;
         token.setAttribute("role", "button");
         token.setAttribute("aria-label", `${type.name} ${id.split("~")[0]}. Clique para selecionar; segure para ver o status.`);
@@ -2891,7 +2937,7 @@
         const sources = selected.length ? selected : (commandBar?.getSelected() || []);
         const snapshots = sources.filter(token => token.isConnected && getTokenInfo(token)?.life > 0).map(token => ({
           typeId: getTokenInfo(token).typeId, cell: { ...getTokenGridState(token) },
-          life: getTokenInfo(token).life, maxLife: getTokenInfo(token).maxLife, status: getTokenInfo(token).status
+          life: getTokenInfo(token).life, maxLife: getTokenInfo(token).maxLife, status: getTokenInfo(token).status, rotation: Number(token.dataset?.rotation || 0)
         }));
         if (!snapshots.length) return false;
         tokenClipboard = snapshots;
@@ -2948,6 +2994,7 @@
           const preview = document.createElement("div"), image = document.createElement("img");
           preview.className = "token-dock-ghost";
           image.src = TOKEN_TYPES[snapshot.typeId].image; image.alt = ""; image.draggable = false;
+          image.style.transform = `rotate(${snapshot.rotation ?? 0}deg)`;
           preview.append(image); ghost.append(preview);
         });
         document.body.append(ghost);
@@ -2965,7 +3012,7 @@
         const { snapshots, targets } = session;
         cancelWorkspaceGestures("colagem de tokens");
         const items = snapshots.map((snapshot, index) => {
-          const cell = targets[index], token = buildTokenInstance(snapshot.typeId, cell);
+          const cell = targets[index], token = buildTokenInstance(snapshot.typeId, { ...cell, rotation: snapshot.rotation ?? 0 });
           token.dataset.gridSize = String(cell.size);
           Object.assign(getTokenInfo(token), { life: snapshot.life, maxLife: snapshot.maxLife, status: snapshot.status });
           workspaceLayers.append(token); tokens.push(token); updateTokenHealthVisuals(token);
@@ -3050,6 +3097,7 @@
         ghost.setAttribute("aria-hidden", "true");
         const image = document.createElement("img");
         image.src = TOKEN_TYPES[typeId].image;
+        image.style.transform = `rotate(${TOKEN_TYPES[typeId].rotation ?? 0}deg)`;
         image.alt = "";
         ghost.append(image);
         document.body.append(ghost);
@@ -3181,6 +3229,8 @@
           const thumbnail = document.createElement("img");
           thumbnail.className = "asset-explorer__image";
           thumbnail.src = type.image;
+          thumbnail.style.transform = `rotate(${type.rotation ?? 0}deg)`;
+          thumbnail.style.width = "6rem"; thumbnail.style.maxWidth = "100%"; thumbnail.style.alignSelf = "center";
           thumbnail.alt = type.name;
           thumbnail.loading = "lazy";
           thumbnail.draggable = false;
@@ -3344,12 +3394,20 @@
         });
       }
 
+      function updateTokenTemplateOrientation(delta = 0) {
+        const draft = tokenTemplateState.draft;
+        if (!draft) return;
+        draft.rotation = ((draft.rotation + delta) % 360 + 360) % 360;
+        tokenTemplatePreview.style.transform = `rotate(${draft.rotation}deg)`;
+        document.getElementById("token-template-rotation").textContent = draft.rotation + "°";
+      }
+
       function openTokenTemplateEditor(typeId = null) {
         if (!isMasterMode() || !assetExplorer.open || tokenTemplateEditor.open) return;
         cancelWorkspaceGestures("novo tipo de token");
         const type = typeId ? TOKEN_TYPES[typeId] : null;
         if (typeId && !type) return;
-        tokenTemplateState.draft = { typeId, image: type?.image || "", ownsImage: false, fileName: type?.fileName || type?.image.split("/").pop() || "", fileSize: type?.fileSize || 0, loading: false };
+        tokenTemplateState.draft = { typeId, image: type?.image || "", ownsImage: false, fileName: type?.fileName || type?.image.split("/").pop() || "", fileSize: type?.fileSize || 0, loading: false, rotation: type?.rotation ?? 0, shadowMode: type?.shadowMode ?? "auto" };
         tokenTemplateTitle.textContent = type ? "Editar token" : "Novo token";
         tokenTemplateConfirm.textContent = type ? "Salvar alterações" : "Criar token";
         tokenTemplateName.value = type?.name || "";
@@ -3365,6 +3423,8 @@
         tokenTemplateConfirm.disabled = !type;
         tokenTemplateEditImage.disabled = !type;
         tokenTemplateSizeControl.set(type?.gridSize || 1);
+        updateTokenTemplateOrientation();
+        document.getElementById("token-template-shadow-mode").value = tokenTemplateState.draft.shadowMode;
         tokenTemplateEditor.showModal();
       }
 
@@ -3474,7 +3534,8 @@
         const id = draft.typeId || uniqueAssetId(`custom-${nextTokenTypeId++}`);
         const previous = TOKEN_TYPES[id];
         const name = tokenTemplateName.value.trim() || draft.fileName.replace(/\.[^.]+$/, "") || "Token";
-        TOKEN_TYPES[id] = Object.freeze({ id, instancePrefix: previous?.instancePrefix || id.split("~")[0], name, image: draft.image, fileName: draft.fileName, fileSize: draft.fileSize, gridSize: tokenTemplateSettings.size, maxLife, status: tokenTemplateStatus.value.trim() || "Normal" });
+        TOKEN_TYPES[id] = Object.freeze({ id, instancePrefix: previous?.instancePrefix || id.split("~")[0], name, image: draft.image, fileName: draft.fileName, fileSize: draft.fileSize, gridSize: tokenTemplateSettings.size, maxLife, status: tokenTemplateStatus.value.trim() || "Normal", rotation: draft.rotation, shadowMode: draft.shadowMode });
+        if (typeof lightingController !== "undefined") lightingController?.refresh();
         if (draft.ownsImage) explorerState.fileSizes.set(draft.image, Promise.resolve(draft.fileSize));
         draft.image = ""; // A URL pertence agora ao catálogo e às instâncias do token.
         closeTokenTemplateEditor();
@@ -4530,6 +4591,11 @@
       document.getElementById("token-template-choose").addEventListener("click", () => chooseCloudImage("token"));
       tokenTemplatePicker.addEventListener("change", selectTokenTemplateImage);
       tokenTemplateEditImage.addEventListener("click", openTokenImageEditor);
+      document.getElementById("token-template-rotate-left").addEventListener("click", () => updateTokenTemplateOrientation(-90));
+      document.getElementById("token-template-rotate-right").addEventListener("click", () => updateTokenTemplateOrientation(90));
+      document.getElementById("token-template-shadow-mode").addEventListener("change", event => {
+        if (tokenTemplateState.draft) tokenTemplateState.draft.shadowMode = event.target.value;
+      });
       document.getElementById("status-confirm").addEventListener("click", confirmStatus);
       document.querySelectorAll("[data-status-close]").forEach(button => button.addEventListener("click", () => document.getElementById("status-editor").close()));
       document.getElementById("status-editor").addEventListener("keydown", event => event.stopPropagation());
@@ -4999,7 +5065,7 @@
         syncToolsUI();
         const count = movementHistory.length;
         const redoCount = movementRedoHistory.length;
-        const unavailable = state.isMoving || count === 0 || (!canEditTokenLife() && ["command", "health", "spawn", "spawn-group"].includes(movementHistory.at(-1)?.kind));
+        const unavailable = state.isMoving || count === 0 || (!canEditTokenLife() && ["command", "health", "spawn", "spawn-group", "rotation"].includes(movementHistory.at(-1)?.kind));
         movementHistoryUndoButton.disabled = unavailable;
         movementHistoryUndoButton.setAttribute("aria-disabled", String(unavailable));
 
@@ -5072,8 +5138,12 @@
           return false;
         }
 
-        if (["command", "health", "spawn", "spawn-group"].includes(movementHistory.at(-1)?.kind) && !canEditTokenLife()) return false;
+        if (["command", "health", "spawn", "spawn-group", "rotation"].includes(movementHistory.at(-1)?.kind) && !canEditTokenLife()) return false;
         const entry = movementHistory.pop();
+        if (entry.kind === "rotation") {
+          entry.items.forEach(({ token, before }) => { if (token.isConnected) setTokenRotation(token, before); });
+          movementRedoHistory.push(entry); lightingController?.refresh(); updateMovementHistoryUI(); return true;
+        }
         if (entry.kind === "spawn-group") {
           cancelWorkspaceGestures("colagem desfeita");
           entry.items.forEach(({ token }) => {
@@ -5165,8 +5235,12 @@
           return false;
         }
 
-        if (["command", "health", "spawn", "spawn-group"].includes(movementRedoHistory.at(-1)?.kind) && !canEditTokenLife()) return false;
+        if (["command", "health", "spawn", "spawn-group", "rotation"].includes(movementRedoHistory.at(-1)?.kind) && !canEditTokenLife()) return false;
         const entry = movementRedoHistory.pop();
+        if (entry.kind === "rotation") {
+          entry.items.forEach(({ token, after }) => { if (token.isConnected) setTokenRotation(token, after); });
+          movementHistory.push(entry); lightingController?.refresh(); updateMovementHistoryUI(); return true;
+        }
         if (entry.kind === "spawn-group") {
           if (!entry.items.every(item => canPlaceTokenFootprint(item.cell))) {
             movementRedoHistory.push(entry); updateMovementHistoryUI(); return false;
@@ -5690,7 +5764,7 @@
       }
 
       function syncTokenActionMenu() {
-        tokenActionStatus.hidden = state.touchMode;
+        tokenActionStatus.hidden = false;
         tokenActionStatus.disabled = !hasSelectedToken();
         const ready = canExecuteMoveSelection();
 
@@ -6065,7 +6139,9 @@
           if (tokenTapCandidates.get(event.pointerId) !== candidate || !candidate.valid ||
             state.isMoving || hasPriorityTool() || (candidate.pointerType === "touch" && touchDeselectPointers.size > 1)) return;
           candidate.held = true;
-          openStatusForToken(token);
+          if (state.touchMode && candidate.pointerType === "touch" && token.dataset.selected === "true" && canEditTokenLife()) {
+            openTokenActionMenuAtClient(candidate.startX, candidate.startY, token);
+          } else openStatusForToken(token);
         }, TOKEN_STATUS_HOLD_MS);
       }
 
@@ -7805,6 +7881,8 @@
           openStatusForToken(token);
         }
       });
+      document.getElementById("token-action-rotate-left").addEventListener("click", () => rotateSelectedTokens(-90));
+      document.getElementById("token-action-rotate-right").addEventListener("click", () => rotateSelectedTokens(90));
       document.getElementById("token-action-delete").addEventListener("click", () => {
         if (!tokenActionMenu.hidden) deleteSelectedTokens();
       });
@@ -8039,7 +8117,7 @@
       function cloudImageUrl(path) { return path ? MediaLibrary.BASE + path.split("/").map(encodeURIComponent).join("/") : ""; }
       function snapshotProject() {
         if (tokens.some(token => getTokenInfo(token)?.life > 0)) ensureWorkspaceScene();
-        const saveToken = token => { const info = getTokenInfo(token); return info ? { id: info.id, typeId: info.typeId, ...getTokenGridState(token), life: info.life, maxLife: info.maxLife, status: info.status } : null; };
+        const saveToken = token => { const info = getTokenInfo(token); return info ? { id: info.id, typeId: info.typeId, ...getTokenGridState(token), rotation: Number(token.dataset.rotation || 0), life: info.life, maxLife: info.maxLife, status: info.status } : null; };
         const saveScene = scene => {
           const { id, name, canvas, grid, backgroundUrl, fileName, fileSize, imageRect } = scene;
           return { id, name, canvas, grid: scene.id === activeSceneId ? getSceneGridSettings() : grid, backgroundUrl: cloudImagePath(backgroundUrl), fileName, fileSize, imageRect, ...(scene.lights?.length ? {lights:scene.lights.map(l=>({...l}))} : {}), tokens: (scene.id === activeSceneId ? tokens : scene.workspaceTokens || []).map(saveToken).filter(Boolean) };
@@ -8188,6 +8266,7 @@
                 (Number(token.dataset.gridCol) !== value.col || Number(token.dataset.gridRow) !== value.row)) animateRemoteMovement(token);
             if (!token) token = createPersistedToken(value);
             Object.assign(token.dataset, { gridCol: String(value.col), gridRow: String(value.row), gridSize: String(value.size) });
+            setTokenRotation(token, value.rotation ?? 0);
             Object.assign(getTokenInfo(token), { life: value.life, maxLife: value.maxLife, status: value.status });
             const image = token.querySelector(".token__image"), source = TOKEN_TYPES[value.typeId].image;
             if (image.getAttribute("src") !== source) { image.src = source; selectionOutline.update(token); }
@@ -8696,7 +8775,7 @@
       lightingController=CombatLighting.create({
         dock:document.getElementById("lighting-dock"),tool:document.getElementById("lighting-tool"),list:document.getElementById("lighting-list"),palette:document.getElementById("light-radial"),focalPalette:document.getElementById("light-focal"),cylindricalPalette:document.getElementById("light-cylindrical"),editor:lightEditor,statusLinks:tokenStatusLinks,statusSpectra:tokenStatusSpectra,markers:lightMarkers,background:document.getElementById("scene-light-overlay"),shadowCanvas:document.getElementById("scene-shadow-overlay"),detailShadowCanvas:document.getElementById("scene-shadow-detail"),workspace:workspaceLayers,viewport:cameraViewport,
         canEdit:()=>browserPreferences.role==="master"&&isMasterMode(),isMoving:()=>state.isMoving,
-        getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,visualTokenRect:tokenMotion.visual,tokenMoving:tokenMotion.active,lowPower:()=>touchCapable&&(matchMedia("(pointer: coarse)").matches||navigator.maxTouchPoints>1&&/iPad|iPhone|Macintosh|Android/i.test(navigator.userAgent)),
+        getScene:()=>scenes.find(s=>s.id===activeSceneId),ensureScene:ensureWorkspaceScene,world:getWorldDimensions,origin:getGridOrigin,cell:()=>state.size,scale:getCameraScale,camera:()=>({x:state.cameraX,y:state.cameraY}),tokens:()=>tokens,tokenGrid:getTokenGridState,tokenShadowMode:token=>TOKEN_TYPES[getTokenInfo(token)?.typeId]?.shadowMode||"auto",visualTokenRect:tokenMotion.visual,tokenMoving:tokenMotion.active,lowPower:()=>touchCapable&&(matchMedia("(pointer: coarse)").matches||navigator.maxTouchPoints>1&&/iPad|iPhone|Macintosh|Android/i.test(navigator.userAgent)),
         toWorld:clientToWorkspaceLayer,toClient:(x,y)=>{const r=cameraViewport.getBoundingClientRect(),scale=getCameraScale();return {x:r.left+state.cameraX+x*scale,y:r.top+state.cameraY+y*scale};},editorBounds:()=>workspaceCard.getBoundingClientRect(),
         tokenOpen:()=>state.tokenDockOpen,setTokenOpen:setTokenDockOpen,closeSceneDock:()=>setSceneDockOpen(false)
       });

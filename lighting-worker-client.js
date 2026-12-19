@@ -2,7 +2,7 @@
 'use strict';
 // One running frame + one replaceable pending frame. A slow worker never
 // builds a backlog; input and the token compositor remain independently live.
-function create({canvas,fallback,detailCanvas=null,detailFallback=null,onTexture=()=>{},onStatus=()=>{},onAnimationChange=()=>{},isBusy=()=>false,workerFactory=()=>new Worker('lighting-worker.js?v=formationperf13'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
+function create({canvas,fallback,detailCanvas=null,detailFallback=null,onTexture=()=>{},onStatus=()=>{},onAnimationChange=()=>{},isBusy=()=>false,workerFactory=()=>new Worker('lighting-worker.js?v=tokenrotation15'),urlApi=root.URL,setTimer=setTimeout,clearTimer=clearTimeout}){
  let worker=null,ready=false,failed=false,inflight=null,pending=null,latest=null,signature='',epoch=0,nextId=0,timeout=0,context=null,local=null,textureUrl=null,textureKey='',fallbackTexturePending='',fallbackTimer=0;
  let requestedDetail=null,detailReady=null,detailGesture=false,detailContext=null,detailLocal=null,detailLocalLimit=0,detailRevision=0,detailAllowed=true,detailAnimation=null,detailDirty=false,lastContentKey='';
  const viewKey=view=>JSON.stringify(view);
@@ -38,7 +38,7 @@ function create({canvas,fallback,detailCanvas=null,detailFallback=null,onTexture
   if(!mayAnimate(token.image)||!token.image?.complete||!token.image.naturalWidth||!token.image.naturalHeight)return false;
   const dynamic=lights.filter(l=>l.shadowStatic===false);
   const L=root.CombatLighting;if(!L?.shadowProjection)return !!dynamic.length;
-  const fit=L.containedImageRect(token.rect,token.image);return dynamic.some(l=>L.shadowProjection(l,fit));
+  const fit=L.rotatedFit?.({...L.containedImageRect(token.rect,token.image),rotation:token.rotation})||L.containedImageRect(token.rect,token.image);return dynamic.some(l=>L.shadowProjection(l,fit));
  }
  function noteImage(image){const src=source(image);if(image?.complete&&image.naturalWidth&&image.naturalHeight&&animation?.candidate(src)&&!starts.has(src)){starts.set(src,now());if(starts.size>512)starts.delete(starts.keys().next().value);}}
  function markAnimation(src,status){animationStatus.set(src,status);onAnimationChange();armAnimation();}
@@ -148,7 +148,7 @@ function create({canvas,fallback,detailCanvas=null,detailFallback=null,onTexture
  }catch{fail();}
  function dispatch(args){
   const {lights,tokens,view,lightingKey,options}=args,animated=wantsAnimation(lights);
-  const serial=tokens.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({rect,image,moving})=>({rect,moving:!!moving,image:{src:source(image),naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight},...(animated&&relevant({rect,image},lights)?{animationStart:starts.get(source(image))??now()}:{} )}));
+  const serial=tokens.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({rect,image,moving,rotation,shadowMode})=>({rect,moving:!!moving,rotation,shadowMode,image:{src:source(image),naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight},...(animated&&relevant({rect,image},lights)?{animationStart:starts.get(source(image))??now()}:{} )}));
   if(serial.some(t=>!t.image.src)){fail();return;}
   const tick=animated&&serial.some(t=>t.animationStart!==undefined&&animationStatus.get(t.image.src)==='animated')?Math.floor(now()/85):0;
   const detailView=detailCanvas&&!detailGesture&&detailAllowed?requestedDetail:null;

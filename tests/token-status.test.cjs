@@ -16,7 +16,7 @@ function setup(){
     reconcileSelectionArtifacts:(before,after)=>{c.selected=after;c.reconciled={before,after}},
     updateTokenSelectionNumbers(){},updateGridPointMarkers(){},closeTokenActionMenu(){},
     getSelectedTokensInNumberOrder:()=>c.selected,openTokenStatus(token){opened.add(c.tokenIds.get(token))},
-    closeAllTokenStatus(){opened.clear()},toggleTokenSelection(token){token.dataset.selected=token.dataset.selected==='true'?'false':'true'},
+    openTokenActionMenuAtClient(x,y,token){c.menu={x,y,token}},closeAllTokenStatus(){opened.clear()},toggleTokenSelection(token){token.dataset.selected=token.dataset.selected==='true'?'false':'true'},
     window:{setTimeout(fn){const id=++timerId;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id)},
     performance:{now:()=>1000},statusLongClickToken:null,statusLongClickUntil:0,
     a,b,opened,timers});
@@ -69,9 +69,10 @@ test('movement, cancelled gestures and priority activation prevent stale hold ti
   c.e=c.event();vm.runInContext('beginTokenPress(e,a);cancelAllTokenPresses()',c);c.hold();assert.equal(c.opened.size,0);assert.equal(c.a.captures.size,0);
   c.hasPriorityTool=()=>true;vm.runInContext('beginTokenPress(e,a)',c);assert.equal(c.timers.size,0);
 });
-test('touch short taps and long presses use the same classification',()=>{
+test('touch selected-token hold opens the action menu without changing selection; unselected still opens status',()=>{
   const c=setup();c.state.touchMode=true;c.e=c.event(1,{pointerType:'touch'});vm.runInContext('beginTokenPress(e,a);endTokenPress(e)',c);assert.equal(c.a.dataset.selected,'true');
-  vm.runInContext('beginTokenPress(e,a)',c);c.hold();vm.runInContext('endTokenPress(e)',c);assert.equal(c.a.dataset.selected,'false');assert.equal(c.opened.size,1);
+  vm.runInContext('beginTokenPress(e,a)',c);c.hold();vm.runInContext('endTokenPress(e)',c);assert.equal(c.a.dataset.selected,'true');assert.equal(c.menu.token,c.a);assert.equal(c.opened.size,0);
+  vm.runInContext('beginTokenPress(e,b)',c);c.hold();vm.runInContext('endTokenPress(e)',c);assert.equal(c.opened.size,1);
 });
 test('status placement stays within the card and avoids an occupied panel when space exists',()=>{
   const c=setup();vm.runInContext(source('clamp')+source('getTokenStatusPosition'),c);

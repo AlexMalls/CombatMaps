@@ -264,8 +264,54 @@ function alphaContacts(data,w,h){
 // Project relative to the ground contact, never relative to the sprite center.
 // The screen-up axis becomes the cast direction. The perpendicular width is
 // independent of light height; only the longitudinal axis changes.
+// Rotate the ground contact in the map, not the light direction. Source
+// head-to-foot coordinates remain in the original artwork for upright casts.
+function rotationAxes(rotation=0){
+ switch((Number(rotation)||0)%360){case 90:return [0,1];case 180:return [-1,0];case 270:return [0,-1];default:return [1,0];}
+}
+function rotateContact(fit,x,y){
+ if(!fit.rotation)return {x:fit.left+x*fit.width,y:fit.top+y*fit.height};
+ const [c,s]=rotationAxes(fit.rotation),dx=(x-.5)*fit.width,dy=(y-.5)*fit.height;
+ return {x:fit.left+fit.width/2+c*dx-s*dy,y:fit.top+fit.height/2+s*dx+c*dy};
+}
+function rotatedFit(fit){
+ if(!rotationAxes(fit.rotation)[0])return {...fit,left:fit.left+(fit.width-fit.height)/2,top:fit.top+(fit.height-fit.width)/2,width:fit.height,height:fit.width};
+ return fit;
+}
+function shadowModeFor(src,mode='auto'){
+ if(mode==='top-down'||mode==='upright')return mode;
+ let path=String(src||'').split(/[?#]/)[0];try{path=decodeURIComponent(path);}catch{}
+ // Known overhead assets. Other artwork keeps the original upright/formation
+ // behavior unless explicitly set to overhead in the catalog.
+ return /(?:^|\/)(?:Token[_ -])?Gigante[_ -](?:de[_ -]Pedra|do[_ -]Fogo)(?:[_ -]Repouso)?\.(?:webp|png|gif)$/i.test(path)?'top-down':'upright';
+}
+// Find a stable point in the thick body, ignoring a thin hammer, sword or
+// transparent margins. A chamfer distance transform is built once per asset.
+function topDownContact(alpha,w,h){
+ const d=new Uint16Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x;d[i]=alpha[i*4+3]<96?0:Math.min(30000,3*(Math.min(x+1,y+1,w-x,h-y)));
+ }
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(x)d[i]=Math.min(d[i],d[i-1]+3);if(y){d[i]=Math.min(d[i],d[i-w]+3);if(x)d[i]=Math.min(d[i],d[i-w-1]+4);if(x+1<w)d[i]=Math.min(d[i],d[i-w+1]+4);}}
+ for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){const i=y*w+x;if(x+1<w)d[i]=Math.min(d[i],d[i+1]+3);if(y+1<h){d[i]=Math.min(d[i],d[i+w]+3);if(x)d[i]=Math.min(d[i],d[i+w-1]+4);if(x+1<w)d[i]=Math.min(d[i],d[i+w+1]+4);}}
+ let best=0;for(let i=1;i<d.length;i++)if(d[i]>d[best]||(d[i]===d[best]&&Math.hypot(i%w+.5-w/2,Math.floor(i/w)+.5-h/2)<Math.hypot(best%w+.5-w/2,Math.floor(best/w)+.5-h/2)))best=i;
+ if(!d[best])return {fx:.5,fy:.5,radius:.03};
+ return {fx:(best%w+.5)/w,fy:(Math.floor(best/w)+.5)/h,radius:Math.max(.005,(d[best]/3-1)/Math.min(w,h))};
+}
+function projectTopDownPart(p,l,fit,part){
+ const anchor=rotateContact(fit,part.fx,part.fy),dx=anchor.x-l.x,dy=anchor.y-l.y,distance=Math.hypot(dx,dy);
+ const u=l.type==='cylindrical'?p.u:distance>1e-6?dx/distance:p.u,v=l.type==='cylindrical'?p.v:distance>1e-6?dy/distance:p.v;
+ const [co,si]=rotationAxes(fit.rotation),size=Math.min(fit.width,fit.height),length=p.length,k=length/Math.max(1,size);
+ // Stretch in ray direction, leaving a solid source pixel anchored inside
+ // the body's ground contact. The cap keeps that inverse point in the body.
+ const shift=Math.min(length*.55,(1+k)*part.radius*size*.8),ax=anchor.x+u*shift,ay=anchor.y+v*shift;
+ const aa=1+k*u*u,bb=k*u*v,dd=1+k*v*v,a=aa*co+bb*si,b=bb*co+dd*si,c=-aa*si+bb*co,d=-bb*si+dd*co;
+ const x0=-part.fx*fit.width,y0=-part.fy*fit.height,x1=x0+fit.width,y1=y0+fit.height;
+ const corners=[[x0,y0],[x1,y0],[x0,y1],[x1,y1]].map(([x,y])=>[ax+a*x+c*y,ay+b*x+d*y]);
+ return {ax,ay,anchorX:anchor.x,anchorY:anchor.y,rayU:u,rayV:v,contactRadius:part.radius*size,a,b,c,d,x0,y0,width:fit.width,height:fit.height,length,left:Math.min(...corners.map(q=>q[0])),top:Math.min(...corners.map(q=>q[1])),right:Math.max(...corners.map(q=>q[0])),bottom:Math.max(...corners.map(q=>q[1]))};
+}
 function projectShadowPart(p,l,fit,part){
- const ax=fit.left+part.fx*fit.width,ay=fit.top+part.fy*fit.height,dx=ax-l.x,dy=ay-l.y,distance=Math.hypot(dx,dy);
+ if(part.topDown)return projectTopDownPart(p,l,fit,part);
+ const anchor=rotateContact(fit,part.fx,part.fy),ax=anchor.x,ay=anchor.y,dx=ax-l.x,dy=ay-l.y,distance=Math.hypot(dx,dy);
  const u=l.type==='cylindrical'?p.u:distance>1e-6?dx/distance:p.u,v=l.type==='cylindrical'?p.v:distance>1e-6?dy/distance:p.v;
  const bodyHeight=Math.max(fit.height*.04,(part.fy-part.hy)*fit.height);
  const reference=part.referenceHeight||1;
@@ -317,9 +363,9 @@ function shadowIntersects(rect,view,margin=0){return rect.left+rect.width+margin
 // it. This same conservative test is used by the rasterizer before decoding.
 function detailShadowTokens(lights,tokens,view){
  if(!view)return [];
- return tokens.filter(({rect,image})=>{
+ return tokens.filter(({rect,image,rotation})=>{
   if(!image?.naturalWidth||!image.naturalHeight)return false;
-  const fit=containedImageRect(rect,image);
+  const fit=rotatedFit({...containedImageRect(rect,image),rotation});
   if(shadowIntersects(fit,view))return true;
   return lights.some(l=>{const p=shadowProjection(l,fit);return p&&shadowIntersects(fit,view,p.length*1.7+Math.max(fit.width,fit.height)+p.blur*3+2);});
  });
@@ -445,7 +491,7 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
    const frameKey=JSON.stringify([key,image.frameId]);if(animatedSprites.has(frameKey)){const value=animatedSprites.get(frameKey);animatedSprites.delete(frameKey);animatedSprites.set(frameKey,value);return value;}
    const base=silhouette(image.baseImage),mask=buildMask(image);if(!mask||!base)return base;
    const known=formationContacts(src),contacts=known||base.parts.map(({hx,hy,fx,fy})=>({hx,hy,fx,fy}));
-   const value={mask,parts:partsFor(mask,contacts,base.layout),layout:base.layout};
+   const value={mask,parts:partsFor(mask,contacts,base.layout),layout:base.layout,topContact:base.topContact};
    animatedSprites.set(frameKey,value);evictSprite(animatedSprites,maxAnimatedSprites);return value;
   }
   if(sprites.has(key)){const value=sprites.get(key);sprites.delete(key);sprites.set(key,value);return value;}
@@ -459,7 +505,8 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
    layout=createFormationLayout(alpha,reference.width,reference.height,contacts);
    if(reference!==mask)reference.width=reference.height=1;
   }
-  const value={mask,parts:partsFor(mask,contacts,layout),layout};
+  const value={mask,parts:partsFor(mask,contacts,layout),layout,topContact:null};
+  // Read lazily only for overhead tokens; the regular formation cache is unaltered.
   sprites.set(key,value);evictSprite(sprites,maxSprites);
   // A displayed CDN image may not have been CORS-loaded. Do not change the
   // visible token: request one anonymous copy solely to infer alpha contacts.
@@ -468,14 +515,45 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   }
   return value;
  }
+ function castParts(image,sprite,mode){
+  if(mode!=='top-down')return sprite.parts;
+  const reference=image.baseImage?silhouette(image.baseImage)||sprite:sprite;
+  if(!reference.topContact){let sample=reference.mask;try{
+   // Both overview and zoomed detail infer the same poster contact at the
+   // same resolution, rather than moving the contact as the mask changes LOD.
+   const base=image.baseImage||image,poster=base.shadowReference||base;
+   if(Math.max(sample.width,sample.height)>256)sample=buildMask(poster,256)||sample;
+   const ctx=sample.getContext('2d');
+   reference.topContact=topDownContact(ctx.getImageData(0,0,sample.width,sample.height).data,sample.width,sample.height);
+  }catch{reference.topContact={fx:.5,fy:.5,radius:.03};}finally{if(sample!==reference.mask)sample.width=sample.height=1;}}
+  return [{...reference.topContact,topDown:true,left:0,top:0,right:1,bottom:1,mask:sprite.mask}];
+ }
+ function drawProjection(target,q,fit,ratio,tx,ty){
+  if(!(q.width>0&&q.height>0))return;
+  if(q.part.topDown){
+   // Prevent a stretched overhead silhouette from spilling toward the light.
+   // The clipping line passes behind the fixed contact, under the body.
+   target.save();target.setTransform(1,0,0,1,0,0);
+   const u=q.rayU,v=q.rayV,back=q.contactRadius*.35*ratio,
+    x=tx+(q.anchorX-q.ax)*ratio-u*back,y=ty+(q.anchorY-q.ay)*ratio-v*back,
+    span=Math.max(16,Math.hypot(target.canvas.width,target.canvas.height)*2+Math.hypot(x,y));
+   target.beginPath();target.moveTo(x-v*span,y+u*span);
+   target.lineTo(x+v*span,y-u*span);target.lineTo(x+v*span+u*span,y-u*span+v*span);
+   target.lineTo(x-v*span+u*span,y+u*span+v*span);target.closePath();target.clip();
+  }
+  target.setTransform(ratio*q.a,ratio*q.b,ratio*q.c,ratio*q.d,tx,ty);
+  const part=q.part,sourceHeight=part.mask.height*q.height/((part.bottom-part.top)*fit.height);
+  target.drawImage(part.mask,0,0,part.mask.width,sourceHeight,q.x0,q.y0,q.width,q.height);
+  if(q.part.topDown)target.restore();
+ }
  // Parallel lights share the exact same projection for identical artwork,
  // footprint, direction and height. Bake its full-opacity blurred silhouette
  // once, then translate and clip it independently at every ground contact.
  function projectionTemplate(image,sprite,l,p,fit,ratio){
   if(!reuseParallel||l.type!=='cylindrical')return null;
-  const key=JSON.stringify([spriteRevision,image.currentSrc||image.src,image.frameId,fit.width,fit.height,p.u,p.v,p.length,p.blur,ratio]);
+  const key=JSON.stringify([spriteRevision,image.currentSrc||image.src,image.frameId,fit.width,fit.height,fit.rotation,fit.shadowMode,p.u,p.v,p.length,p.blur,ratio]);
   if(templates.has(key)){const tile=templates.get(key);templates.delete(key);templates.set(key,tile);templateHits++;return tile;}
-  const projections=sprite.parts.map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
+  const projections=castParts(image,sprite,fit.shadowMode).map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
   const x=Math.floor((Math.min(...projections.map(q=>q.left))-pad-fit.left)*ratio),y=Math.floor((Math.min(...projections.map(q=>q.top))-pad-fit.top)*ratio);
   const w=Math.ceil((Math.max(...projections.map(q=>q.right))+pad-fit.left)*ratio)-x,h=Math.ceil((Math.max(...projections.map(q=>q.bottom))+pad-fit.top)*ratio)-y,bytes=w*h*4;
   if(!(w>0&&h>0)||bytes>TEMPLATE_BYTES/4||w>1024||h>1024)return null;
@@ -483,8 +561,7 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   castContext.setTransform(1,0,0,1,0,0);castContext.clearRect(0,0,w,h);
   for(const q of projections){
    const tx=(q.ax-fit.left)*ratio-x,ty=(q.ay-fit.top)*ratio-y;
-   castContext.setTransform(ratio*q.a,ratio*q.b,ratio*q.c,ratio*q.d,tx,ty);
-   if(q.width>0&&q.height>0){const part=q.part,sourceHeight=part.mask.height*q.height/((part.bottom-part.top)*fit.height);castContext.drawImage(part.mask,0,0,part.mask.width,sourceHeight,q.x0,q.y0,q.width,q.height);}
+   drawProjection(castContext,q,fit,ratio,tx,ty);
   }
   castContext.setTransform(1,0,0,1,0,0);
   scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='source-over';scratch.globalAlpha=1;scratch.clearRect(0,0,w,h);
@@ -508,13 +585,13 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
     const cacheKey=cacheable?JSON.stringify([l.id,image.currentSrc||image.src,image.naturalWidth,image.naturalHeight,fit]):null;
     const cached=cacheable&&castCache.get(cacheKey);
     if(cached){castCache.delete(cacheKey);castCache.set(cacheKey,cached);target.drawImage(cached.canvas,cached.x,cached.y);drawn=true;continue;}
-    const p=shadowProjection(l,fit);if(!p)continue;
+    const p=shadowProjection(l,rotatedFit(fit));if(!p)continue;
     // Reject casters whose farthest possible shadow cannot reach the viewport.
     const margin=p.length*1.7+Math.max(fit.width,fit.height)+p.blur*3+2;
     if(fit.left+fit.width+margin<left||fit.top+fit.height+margin<top||fit.left-margin>left+view.width||fit.top-margin>top+view.height)continue;
     const sprite=silhouette(image);if(!sprite)continue;casters++;
     const template=projectionTemplate(image,sprite,l,p,fit,ratio);
-    const projections=template?null:sprite.parts.map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
+    const projections=template?null:castParts(image,sprite,fit.shadowMode).map(part=>({part,...projectShadowPart(p,l,fit,part)})),pad=p.blur*3+2;
     if(template){p.left=fit.left+template.x/ratio;p.top=fit.top+template.y/ratio;p.right=p.left+template.w/ratio;p.bottom=p.top+template.h/ratio;}
     else{p.left=Math.min(...projections.map(q=>q.left))-pad;p.top=Math.min(...projections.map(q=>q.top))-pad;p.right=Math.max(...projections.map(q=>q.right))+pad;p.bottom=Math.max(...projections.map(q=>q.bottom))+pad;}
     const x0=Math.max(0,Math.floor((p.left-left)*ratio)),y0=Math.max(0,Math.floor((p.top-top)*ratio)),x1=Math.min(W,Math.ceil((p.right-left)*ratio)),y1=Math.min(H,Math.ceil((p.bottom-top)*ratio)),w=x1-x0,h=y1-y0;
@@ -533,8 +610,7 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
     castContext.setTransform(1,0,0,1,0,0);castContext.clearRect(0,0,w,h);
     for(const q of projections){
      const tx=(q.ax-left)*ratio-x0,ty=(q.ay-top)*ratio-y0;
-     castContext.setTransform(ratio*q.a,ratio*q.b,ratio*q.c,ratio*q.d,tx,ty);
-     if(q.width>0&&q.height>0){const part=q.part,sourceHeight=part.mask.height*q.height/((part.bottom-part.top)*fit.height);castContext.drawImage(part.mask,0,0,part.mask.width,sourceHeight,q.x0,q.y0,q.width,q.height);}
+     drawProjection(castContext,q,fit,ratio,tx,ty);
     }
     castContext.setTransform(1,0,0,1,0,0);
     scratch.setTransform(1,0,0,1,0,0);scratch.globalCompositeOperation='source-over';scratch.globalAlpha=1;scratch.clearRect(0,0,w,h);
@@ -613,8 +689,13 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   target.setTransform(ratio,0,0,ratio,-left*ratio,-top*ratio);
   for(const {image:baseImage,frameImage,fit} of tokens){
    const image=frameImage||baseImage;
-   if(fit.left+fit.width<left||fit.top+fit.height<top||fit.left>left+view.width||fit.top>top+view.height)continue;
-   const sprite=silhouette(image);if(sprite)target.drawImage(sprite.mask,fit.left,fit.top,fit.width,fit.height);
+   if(!shadowIntersects(rotatedFit(fit),view))continue;
+   const sprite=silhouette(image);if(sprite){
+    if(!fit.rotation){target.setTransform(ratio,0,0,ratio,-left*ratio,-top*ratio);target.drawImage(sprite.mask,fit.left,fit.top,fit.width,fit.height);continue;}
+    const [c,s]=rotationAxes(fit.rotation),cx=fit.left+fit.width/2,cy=fit.top+fit.height/2;
+    target.setTransform(ratio*c,ratio*s,-ratio*s,ratio*c,(cx-left)*ratio,(cy-top)*ratio);
+    target.drawImage(sprite.mask,-fit.width/2,-fit.height/2,fit.width,fit.height);
+   }
   }
   target.setTransform(1,0,0,1,0,0);
  }
@@ -622,7 +703,7 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
  function render(lights,tokens,view,lightingKey,{cacheCasts=true,forceFrame=false}={}){
   if(!context||!scratch||!coverageContext||!castContext||!staticContext||!blockerContext||!view||!lights.length||!tokens.length){clear();return;}
   const {left,top,ratio,pixelWidth:W,pixelHeight:H}=view;
-  const signature=({rect,image,moving,frameImage})=>[rect,image?.currentSrc||image?.src,image?.complete,image?.naturalWidth,image?.naturalHeight,!!moving,frameImage?.frameId];
+  const signature=({rect,image,moving,frameImage,rotation,shadowMode})=>[rect,image?.currentSrc||image?.src,image?.complete,image?.naturalWidth,image?.naturalHeight,!!moving,frameImage?.frameId,rotation,shadowMode];
   const fixed=tokens.filter(t=>!t.moving&&!t.frameImage),mobile=tokens.filter(t=>t.moving||t.frameImage);
   const fixedAnimated=tokens.filter(t=>!t.moving&&t.frameImage).map(t=>({...t,frameImage:null}));
   const scope=JSON.stringify([lightingKey,view,spriteRevision,cacheCasts]);
@@ -630,7 +711,7 @@ function createShadowRenderer(canvas,onChange=()=>{},{makeCanvas=()=>document.cr
   const nextStaticKey=JSON.stringify([scope,fixed.map(signature),fixedAnimated.map(signature)]);
   const key=JSON.stringify([nextStaticKey,mobile.map(signature)]);
   if(key===renderedKey&&!forceFrame)return false;renderedKey=key;
-  const prepareTokens=list=>list.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({image,rect,frameImage,moving})=>({image,frameImage,skipStatic:!moving&&!!frameImage,fit:containedImageRect(rect,image)}));
+  const prepareTokens=list=>list.filter(({image})=>image?.complete&&image.naturalWidth&&image.naturalHeight).map(({image,rect,frameImage,moving,rotation,shadowMode})=>({image,frameImage,skipStatic:!moving&&!!frameImage,fit:{...containedImageRect(rect,image),rotation:Number(rotation)||0,shadowMode:shadowModeFor(image.currentSrc||image.src,shadowMode)}}));
   lastStats={staticRebuilt:nextStaticKey!==staticKey,staticCasters:0,movingCasters:0};
   if(nextStaticKey!==staticKey){
    staticKey=nextStaticKey;
@@ -668,7 +749,7 @@ function lightTextureSize(world,maxPixels=600000,maxSide=1200){
  const ratio=Math.min(1,maxSide/Math.max(w,h),Math.sqrt(maxPixels/(w*h)));
  return {width:Math.max(1,Math.round(w*ratio)),height:Math.max(1,Math.round(h*ratio)),worldWidth:w,worldHeight:h};
 }
-function renderLightTexture(canvas,lights,world,{makeCanvas=()=>document.createElement('canvas'),maxPixels=600000,maxSide=1200}={}){
+function renderLightTexture(canvas,lights,world,{makeCanvas=()=>document.createElement('canvas'),maxPixels=600000,maxSide=1200,opacity=.72}={}){
  const size=lightTextureSize(world,maxPixels,maxSide);if(!size)return null;
  const {width:W,height:H}=size,sx=W/world.width,sy=H/world.height;
  const layer=makeCanvas(),angular=makeCanvas();canvas.width=layer.width=angular.width=W;canvas.height=layer.height=angular.height=H;
@@ -688,12 +769,12 @@ function renderLightTexture(canvas,lights,world,{makeCanvas=()=>document.createE
   if(l.type==='cylindrical'){
    const q=l.area,f=rectangleFeather(l);
    ctx.translate(l.x,l.y);ctx.rotate(radians(l.direction));
-   ctx.fillStyle=rgba(l,l.power*.72);ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);
+   ctx.fillStyle=rgba(l,l.power*opacity);ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);
    if(f){ctx.globalCompositeOperation='destination-in';ctx.fillStyle=edgeGradient(ctx,[-q.width/2,0],[q.width/2,0],f);ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);ctx.fillStyle=edgeGradient(ctx,[0,-q.height/2],[0,q.height/2],f);ctx.fillRect(-q.width/2,-q.height/2,q.width,q.height);}
   }else{
    const g=ctx.createRadialGradient(l.x,l.y,0,l.x,l.y,l.reach);
    const positions=isDistanceDynamic(l)?[0,.125,.25,.375,.5,.625,.75,.875,1]:[0,.92,.94,.96,.98,1];
-   for(const t of positions)g.addColorStop(t,rgba(l,l.power*.72*distanceFalloff(l,t*l.reach)));
+   for(const t of positions)g.addColorStop(t,rgba(l,l.power*opacity*distanceFalloff(l,t*l.reach)));
    ctx.fillStyle=g;ctx.fillRect(l.x-l.reach,l.y-l.reach,l.reach*2,l.reach*2);
    if(l.type==='focal'){
     reset(mask);
@@ -826,6 +907,82 @@ function sample(lights,x,y){
  return {color:'rgb('+Math.round(r/total)+','+Math.round(g/total)+','+Math.round(b/total)+')',opacity:Math.min(.72,total*.52),brightness:1+Math.min(1,total)*.55};
 }
 // Serial dock handoff, including rapid reversals. No simultaneous opening.
+// iPadOS can present a desktop Macintosh user agent. Avoid the external
+// animated-image mask and nested soft-light compositor on mobile WebKit.
+function portableLightingRequired(navigator){
+ const ua=navigator?.userAgent||'',appleMobile=/iPad|iPhone|iPod/i.test(ua)||
+  (/Macintosh|MacIntel/i.test(ua+' '+(navigator?.platform||''))&&(navigator?.maxTouchPoints||0)>1);
+ return /AppleWebKit/i.test(ua)&&appleMobile;
+}
+function lightWeight(l,x,y){
+ if(l.type==='cylindrical')return l.power*rectangleFalloff(l,x,y);
+ const dx=x-l.x,dy=y-l.y;if(Math.abs(dx)>=l.reach||Math.abs(dy)>=l.reach)return 0;
+ const d=Math.hypot(dx,dy);return d>=l.reach?0:l.power*distanceFalloff(l,d)*angularFalloff(l,dx,dy,d);
+}
+// Sample the actual artwork footprint, not the whole transparent grid box.
+// Integrate the source falloff over the area; center and edge samples allow
+// partially lit tokens to brighten gradually as they enter a beam.
+function portableTokenLight(lights,rect){
+ if(!(rect.width>0&&rect.height>0))return null;
+ let total=0,r=0,g=0,b=0;
+ const {left,top,width,height}=rect,cx=left+width/2,cy=top+height/2;
+ for(const l of lights){
+  if(!(l.power>0))continue;
+  let w=0;
+  if(l.type==='cylindrical'){
+   const intersection=rectangleIntersection(l,rect);if(!intersection)continue;
+   if(rectangleContains(l,rect,rectangleFeather(l)))w=l.power;
+   else{
+    const center=intersection.reduce((p,q)=>[p[0]+q[0]/intersection.length,p[1]+q[1]/intersection.length],[left,top]);
+    let area=0;for(let i=0;i<intersection.length;i++){const a=intersection[i],b=intersection[(i+1)%intersection.length];area+=a[0]*b[1]-a[1]*b[0];}
+    for(const u of [.125,.5,.875])for(const v of [.125,.5,.875])w+=lightWeight(l,left+width*u,top+height*v)/9;
+    // The exact overlap area also covers thin rectangles between samples.
+    if(w<.002)w=lightWeight(l,center[0],center[1])*Math.min(1,Math.abs(area)/(2*width*height));
+   }
+  }else{
+   const dx=l.x-clamp(l.x,left,left+width),dy=l.y-clamp(l.y,top,top+height);
+   if(dx*dx+dy*dy>=l.reach*l.reach)continue;
+   for(const u of [.125,.5,.875])for(const v of [.125,.5,.875])w+=lightWeight(l,left+width*u,top+height*v)/9;
+   // A very thin radial/focal beam may hit only the edge. Preserve a
+   // proportionate contribution rather than lighting the full token.
+   if(w<.002){
+    const x=clamp(l.x,left,left+width),y=clamp(l.y,top,top+height);
+    w=Math.max(lightWeight(l,x,y)*.12,lightWeight(l,cx,cy)*.12);
+    if(l.type==='focal'&&l.outerHalf<=90&&l.planes){
+     let polygon=[[0,0],[width,0],[width,height],[0,height]];
+     for(const [nx,ny] of l.planes)polygon=clipHalfPlane(polygon,nx,ny,nx*(left-l.x)+ny*(top-l.y));
+     if(polygon.length>=3){
+      const p=polygon.reduce((p,q)=>[p[0]+q[0]/polygon.length,p[1]+q[1]/polygon.length],[left,top]);
+      let area=0;for(let j=0;j<polygon.length;j++){const a=polygon[j],b=polygon[(j+1)%polygon.length];area+=a[0]*b[1]-a[1]*b[0];}
+      w=Math.max(w,lightWeight(l,p[0],p[1])*Math.min(1,Math.abs(area)/(2*width*height)));
+     }
+    }
+   }
+  }
+  if(w<=0)continue;total+=w;r+=l.r*w;g+=l.g*w;b+=l.b*w;
+ }
+ if(total<.005)return null;
+ return {strength:Math.min(1.4,total),r:r/total,g:g/total,b:b/total};
+}
+function portableTokenFilter(light){
+ if(!light)return '';
+ const strength=light.strength,peak=Math.max(light.r,light.g,light.b),low=Math.min(light.r,light.g,light.b),chroma=peak-low;
+ const n=x=>String(Math.round(x*1000)/1000);
+ // Contrast compression limits clipped highlights rather than whitening the
+ // sprite. Native filters act on its real animated alpha every paint.
+ const intensity=strength*(.45*peak+.55*(.2126*light.r+.7152*light.g+.0722*light.b))/255;
+ if(intensity<.005)return '';
+ let filter='brightness('+n(1+.42*intensity)+') contrast('+n(1-.16*intensity)+')';
+ if(chroma>3&&peak>0){
+  const hue=60*(peak===light.r?(light.g-light.b)/chroma:peak===light.g?2+(light.b-light.r)/chroma:4+(light.r-light.g)/chroma);
+  const tint=Math.min(.38,chroma/255*intensity*.38);
+  const delta=((hue-40+540)%360)-180;
+  // Small built-in color adjustments retain the underlying artwork and avoid
+  // an SVG filter / remote mask that could vanish on mobile WebKit.
+  filter+=' sepia('+n(tint)+') hue-rotate('+n(delta*tint*.85)+'deg)';
+ }
+ return filter;
+}
 function createDockSwitch({isOpen,apply,allowed,now=()=>performance.now(),delay=()=>370,setTimer=setTimeout,clearTimer=clearTimeout}){
  let wanted=null,timer=null,closedUntil={tokens:0,lights:0};
  const cancel=()=>{if(timer!==null)clearTimer(timer);timer=null;};
@@ -856,11 +1013,14 @@ function editorLinkEndpoints(anchor,position,width,height,markerRadius=18){
 function create(o){
  const {dock,tool,list,palette,focalPalette,cylindricalPalette,editor,markers,background,workspace,viewport}=o;
  let textureState=null,detailView=null,baseShadowView=null,detailTimer=0,cameraGesturing=false;
- // Both platforms use the cached world renderer. Only memory/resolution
- // budgets and the mobile image CSS differ, not the rendering architecture.
- const lowPower=!!o.lowPower?.();
+ // The shadow renderer is unchanged. Mobile WebKit uses native per-image
+ // lighting and a separately cached scene field rather than remote CSS masks.
+ const lowPower=!!o.lowPower?.(),portableLighting=portableLightingRequired(root.navigator);
+ let portableSceneCanvas=null,portableSceneKey='';
  workspace.dataset.optimizedLighting='true';
  workspace.dataset.lightingProfile=lowPower?'mobile':'desktop';
+ workspace.dataset.portableLighting=String(portableLighting);
+ background.dataset.portableLighting=String(portableLighting);
  const cameraRaster=root.CombatCameraRaster?(()=>{
   const canvas=document.createElement('canvas');canvas.className='camera-token-raster';canvas.hidden=true;canvas.setAttribute('aria-hidden','true');workspace.prepend(canvas);
   const draw=lowPower?undefined:(target,spec)=>root.CombatCameraRaster.renderTokenRaster(target,spec,{maxPixels:3000000,maxSide:2560,pixelRatio:Math.min(root.devicePixelRatio||1,1.5)});
@@ -1035,34 +1195,65 @@ function create(o){
    b.setAttribute('aria-label',l.name+' — mover iluminação');b.setAttribute('aria-pressed',String(selected===l.id));b.dataset.enabled=String(l.enabled);b.style.left=l.x+'px';b.style.top=l.y+'px';b.style.setProperty('--light-marker-scale',String(1/Math.max(.05,scale)));b.style.setProperty('--light-color',l.color);
   }
  }
- function clearToken(token){const old=tokenCache.get(token);if(!old||!old.key)return;old.overlay.hidden=true;token.removeAttribute('data-lit');old.key='';lit.delete(token);}
+ function clearToken(token){
+  const old=tokenCache.get(token);if(old?.key){old.overlay.hidden=true;old.key='';}
+  if(token.dataset.portableLit==='true'){token.removeAttribute('data-portable-lit');token.querySelector('.token__image')?.style.removeProperty('--portable-light-filter');}
+  if(token.dataset.lit!==undefined)token.removeAttribute('data-lit');lit.delete(token);
+ }
+ function applyPortableToken(token,filter,image){
+  if(!filter||!image){clearToken(token);return;}
+  if(image.style.getPropertyValue('--portable-light-filter')!==filter)image.style.setProperty('--portable-light-filter',filter);
+  if(token.dataset.portableLit!=='true')token.dataset.portableLit='true';
+  if(token.dataset.lit!=='true')token.dataset.lit='true';lit.add(token);
+ }
+ function renderPortableScene(world){
+  const sceneLights=visualLights.filter(l=>l.illuminateScene),key=JSON.stringify([visualKey,world.width,world.height]);
+  if(key===portableSceneKey)return;
+  portableSceneKey=key;
+  if(!sceneLights.length){background.hidden=true;if(portableSceneCanvas)portableSceneCanvas.width=portableSceneCanvas.height=1;return;}
+  try{
+   if(!portableSceneCanvas){portableSceneCanvas=document.createElement('canvas');portableSceneCanvas.className='portable-scene-light';portableSceneCanvas.setAttribute('aria-hidden','true');background.append(portableSceneCanvas);}
+   // This world-space canvas contains only the lights permitted to affect the
+   // map. Normal translucent color avoids WebKit's nested blending failure.
+   background.style.backgroundImage='none';
+   const size=renderLightTexture(portableSceneCanvas,sceneLights,world,{maxPixels:600000,maxSide:1200,opacity:.28});
+   background.hidden=!size;
+   if(size)portableSceneCanvas.hidden=false;
+  }catch{
+   // An ordinary scene gradient is a last-resort background-only fallback.
+   if(portableSceneCanvas)portableSceneCanvas.hidden=true;
+   background.style.backgroundImage=sceneLights.filter(l=>l.type==='radial').map(l=>distanceGradient(l,fmt(l.x)+'px '+fmt(l.y)+'px',.28,true)).join(',')||'none';
+   background.hidden=false;
+  }
+ }
+
  function applyTextureToken(token,texture,rect,image){
   if(!image||!texture){clearToken(token);return;}
   let old=tokenCache.get(token);
-  if(!old){const overlay=document.createElement('span');overlay.className='token__illumination';overlay.setAttribute('aria-hidden','true');image.after(overlay);old={overlay,key:'',parts:new Map()};tokenCache.set(token,old);}
+  if(!old){const overlay=document.createElement('span');overlay.className='token__illumination';overlay.setAttribute('aria-hidden','true');const field=document.createElement('span');field.className='token__light-field';overlay.append(field);image.after(overlay);old={overlay,field,key:'',parts:new Map()};tokenCache.set(token,old);}
   const source=image.currentSrc||image.src,key=JSON.stringify([texture.url,source,rect.left,rect.top,rect.width,rect.height]);
   if(key===old.key)return;
   if(!old.texture){for(const part of old.parts.values())part.node.remove();old.parts.clear();old.background=null;old.source=null;old.textureUrl=null;old.texture=true;}
   old.key=key;old.overlay.hidden=false;
-  if(old.textureUrl!==texture.url){old.textureUrl=texture.url;old.overlay.style.backgroundImage='url('+JSON.stringify(texture.url)+')';old.overlay.style.backgroundSize=texture.width+'px '+texture.height+'px';old.overlay.style.backgroundRepeat='no-repeat';}
+  if(old.textureUrl!==texture.url){old.textureUrl=texture.url;old.field.style.backgroundImage='url('+JSON.stringify(texture.url)+')';old.field.style.backgroundSize=texture.width+'px '+texture.height+'px';old.field.style.backgroundRepeat='no-repeat';}
   if(old.source!==source){old.source=source;old.overlay.style.setProperty('--light-image','url('+JSON.stringify(source)+')');}
-  old.overlay.style.backgroundPosition=(-rect.left)+'px '+(-rect.top)+'px';
+  old.field.style.backgroundPosition=(-rect.left)+'px '+(-rect.top)+'px';
   token.dataset.lit='true';lit.add(token);
  }
  function applyToken(token,patches){
   if(!patches?.length){clearToken(token);return;}
   let old=tokenCache.get(token);
   const image=token.querySelector('.token__image');if(!image)return;
-  if(!old){const overlay=document.createElement('span');overlay.className='token__illumination';overlay.setAttribute('aria-hidden','true');image.after(overlay);old={overlay,key:'',parts:new Map()};tokenCache.set(token,old);}
-  if(old.texture){old.texture=false;old.textureUrl=null;old.background=null;old.overlay.style.backgroundSize='';old.overlay.style.backgroundPosition='';old.overlay.style.backgroundRepeat='';}
+  if(!old){const overlay=document.createElement('span');overlay.className='token__illumination';overlay.setAttribute('aria-hidden','true');const field=document.createElement('span');field.className='token__light-field';overlay.append(field);image.after(overlay);old={overlay,field,key:'',parts:new Map()};tokenCache.set(token,old);}
+  if(old.texture){old.texture=false;old.textureUrl=null;old.background=null;old.field.style.backgroundSize='';old.field.style.backgroundPosition='';old.field.style.backgroundRepeat='';}
   const url=image.currentSrc||image.src,key=JSON.stringify([url,patches]);
   if(key===old.key)return;old.key=key;old.source=url;old.overlay.hidden=false;old.overlay.style.setProperty('--light-image','url('+JSON.stringify(url)+')');
   const full=patches.filter(p=>!p.mask&&!p.clip),partial=patches.filter(p=>p.mask||p.clip);
   const bg=full.map(p=>p.gradient).join(',')||'none';
-  if(old.background!==bg){old.background=bg;old.overlay.style.backgroundImage=bg;}
+  if(old.background!==bg){old.background=bg;old.field.style.backgroundImage=bg;}
   const wanted=new Set(partial.map(p=>p.id));
   for(const [id,part] of old.parts)if(!wanted.has(id)){part.node.remove();old.parts.delete(id);}
-  for(const p of partial){let part=old.parts.get(p.id);if(!part){const node=document.createElement('span');node.className='token__light-patch';old.overlay.append(node);part={node};old.parts.set(p.id,part);}
+  for(const p of partial){let part=old.parts.get(p.id);if(!part){const node=document.createElement('span');node.className='token__light-patch';old.field.append(node);part={node};old.parts.set(p.id,part);}
    if(part.gradient!==p.gradient){part.gradient=p.gradient;part.node.style.backgroundImage=p.gradient;}
    if(part.clip!==p.clip){part.clip=p.clip;part.node.style.clipPath=p.clip||'none';}
    if(part.mask!==p.mask){part.mask=p.mask;part.node.style.maskImage=p.mask||'none';part.node.style.webkitMaskImage=p.mask||'none';}if(part.composite!==p.maskComposite){part.composite=p.maskComposite;part.node.style.maskComposite=p.maskComposite||'add';part.node.style.webkitMaskComposite=p.maskComposite?'source-in':'source-over';}
@@ -1074,6 +1265,7 @@ function create(o){
  // remote gameplay remains live during a simultaneous pinch.
  function prepareCameraRaster(world,texture,shadowLights,interactive){
   if(!cameraRaster)return;
+  if(portableLighting&&visualLights.length){cameraRaster.request(null);return;}
   if(interactive||loading||o.isMoving()||drag||aimDrag||softDrag){cameraRaster.request(null);return;}
   const textureKey=JSON.stringify([visualKey,world.width,world.height]);
   if(visualLights.length&&texture?.key!==textureKey){cameraRaster.request(null);return;}
@@ -1085,11 +1277,11 @@ function create(o){
    if(!image?.complete||!image.naturalWidth||!image.naturalHeight||(shadowLights.some(l=>!staticShadows(l))&&shadowRenderer?.mayAnimate?.(image))){cameraRaster.request(null);return;}
    const rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
    const life=parseFloat(token.style.getPropertyValue('--token-life-remaining')||'100');
-   art.push({image,rect,damage:showDamage?clamp(1-life/100,0,1):0});
+   art.push({image,rect,rotation:Number(token.dataset.rotation)||0,damage:showDamage?clamp(1-life/100,0,1):0});
   }
   if(!art.length){cameraRaster.request(null);return;}
   const dropShadow=!shadowLights.length;
-  const key=JSON.stringify([sceneId,world,texture?.url,dropShadow,art.map(({image,rect,damage})=>[image.currentSrc||image.src,image.naturalWidth,image.naturalHeight,rect,damage])]);
+  const key=JSON.stringify([sceneId,world,texture?.url,dropShadow,art.map(({image,rect,damage,rotation})=>[image.currentSrc||image.src,image.naturalWidth,image.naturalHeight,rect,damage,rotation])]);
   cameraRaster.request({key,world,tokens:art,textureUrl:texture?.url||null,dropShadow});
  }
  function render(time=0){
@@ -1101,6 +1293,7 @@ function create(o){
    const effects=effectRenderKeys(sceneId,cell,activeLights);
    visualLights=effects.visualLights;shadowLights=effects.shadowLights;shadowKey=effects.shadowKey;
    if(effects.visualKey!==visualKey){visualKey=effects.visualKey;
+   if(!portableLighting){
    const sceneLights=visualLights.filter(l=>l.illuminateScene),layers=sceneLights.filter(l=>l.type==='radial').map(l=>distanceGradient(l,fmt(l.x)+'px '+fmt(l.y)+'px',.60,true));
    background.style.backgroundImage=layers.join(',')||'none';background.hidden=!sceneLights.length;
    const directionalLights=sceneLights.filter(l=>l.type!=='radial'),wanted=new Set(directionalLights.map(l=>l.id));
@@ -1111,26 +1304,33 @@ function create(o){
     Object.assign(node.style,{left:q.left+'px',top:q.top+'px',width:q.width+'px',height:q.height+'px',transform:cyl?'rotate('+l.direction+'deg)':'none',transformOrigin:'center',backgroundImage:gradient,maskImage:mask||'none',webkitMaskImage:mask||'none',maskComposite:cyl?'intersect':'add',webkitMaskComposite:cyl?'source-in':'source-over'});
    }
    }
+   }
   }
   if(dock.dataset.open==='true'&&canEdit())renderList(items);
   renderMarkers(items);renderAim();if(!editor.hidden)positionEditor();
   if(shadowRenderer)workspace.dataset.dynamicShadows=String(shadowLights.length>0);
+  if(portableLighting)renderPortableScene(o.world());
   if(!activeLights.length){for(const token of lit){clearToken(token);tokenRenderCache.delete(token);}shadowRenderer?.clear();detailView=baseShadowView=null;cameraRaster?.request(null);return;}
   const origin=o.origin(),scale=o.scale(),bounds=viewport.getBoundingClientRect(),camera=o.camera(),world=o.world();
-  const texture=visualLights.length&&textureState?.width===world.width&&textureState?.height===world.height?textureState:null;
+  const expectedTextureKey=JSON.stringify([visualKey,world.width,world.height]);
+  const texture=!portableLighting&&visualLights.length&&textureState?.key===expectedTextureKey&&textureState.width===world.width&&textureState.height===world.height?textureState:null;
   const tokenLightKey=texture?'texture:'+texture.url:visualKey;
   const all=o.tokens(),updates=[],shadowTokens=[];let moving=false,movingCount=0;
   for(const token of all){if(!token.isConnected||token.dataset.dead==='true'){tokenRenderCache.delete(token);updates.push([token,null]);continue;}
    const grid=o.tokenGrid(token),image=token.querySelector('.token__image');let rect={left:origin.x+grid.col*cell,top:origin.y+grid.row*cell,width:grid.size*cell,height:grid.size*cell};
    const inMotion=token.classList.contains('token--moving')||token.classList.contains('token--remote-moving')||!!o.tokenMoving?.(token);
    if(inMotion){moving=true;movingCount++;const visual=o.visualTokenRect?.(token);if(visual)rect=visual;else if(!o.visualTokenRect){const r=token.getBoundingClientRect();rect={left:(r.left-bounds.left-camera.x)/scale,top:(r.top-bounds.top-camera.y)/scale,width:r.width/scale,height:r.height/scale};}}
-   const imageKey=image?.currentSrc||image?.src,prev=tokenRenderCache.get(token);
-   if(!prev||prev.light!==tokenLightKey||prev.image!==imageKey||prev.left!==rect.left||prev.top!==rect.top||prev.width!==rect.width||prev.height!==rect.height){
-    if(texture)updates.push([token,texture,rect,image]);else updates.push([token,tokenLightLayers(visualLights,rect)]);tokenRenderCache.set(token,{light:tokenLightKey,image:imageKey,...rect});
+   const imageKey=image?.currentSrc||image?.src,imageSize=image?.complete?image.naturalWidth+'x'+image.naturalHeight:'pending',prev=tokenRenderCache.get(token),rotation=Number(token.dataset.rotation)||0,shadowMode=o.tokenShadowMode?.(token)||'auto';
+   if(!prev||prev.light!==tokenLightKey||prev.image!==imageKey||prev.imageSize!==imageSize||prev.rotation!==rotation||prev.left!==rect.left||prev.top!==rect.top||prev.width!==rect.width||prev.height!==rect.height){
+    if(portableLighting){
+     const fit=image?.naturalWidth&&image?.naturalHeight?rotatedFit({...containedImageRect(rect,image),rotation}):rect;
+     updates.push([token,portableTokenFilter(portableTokenLight(visualLights,fit)),null,image]);
+    }else if(texture)updates.push([token,texture,rect,image]);else updates.push([token,tokenLightLayers(visualLights,rect)]);
+    tokenRenderCache.set(token,{light:tokenLightKey,image:imageKey,imageSize,rotation,...rect});
    }
-   shadowTokens.push({rect,image,moving:inMotion});
+   shadowTokens.push({rect,image,moving:inMotion,rotation,shadowMode});
   }
-  for(const [token,value,rect,image] of updates){if(rect)applyTextureToken(token,value,rect,image);else applyToken(token,value);}
+  for(const [token,value,rect,image] of updates){if(portableLighting)applyPortableToken(token,value,image);else if(rect)applyTextureToken(token,value,rect,image);else applyToken(token,value);}
   for(const token of lit)if(!token.isConnected){clearToken(token);tokenRenderCache.delete(token);}
   // Keep a bounded offscreen surface during large formations and many lights.
   // Static scenes retain full resolution; while dragging or moving, adapt
@@ -1150,7 +1350,7 @@ function create(o){
   baseShadowView=shadowLights.length?view:null;
   if(!baseShadowView){detailView=null;shadowRenderer?.setDetailView?.(null);}
   else if(!cameraGesturing&&!detailTimer&&!detailView)queueDetail();
-  const textureSpec={key:JSON.stringify([visualKey,world.width,world.height]),lights:visualLights,world,maxPixels:coarse?600000:2000000,maxSide:coarse?1200:2048};
+  const textureSpec=portableLighting?null:{key:expectedTextureKey,lights:visualLights,world,maxPixels:coarse?600000:2000000,maxSide:coarse?1200:2048};
   shadowRenderer?.render(shadowLights,shadowTokens,view,shadowKey,{cacheCasts:!(drag||aimDrag||softDrag),texture:textureSpec});
   const cost=(root.performance?.now?.()??beforeRender)-beforeRender;
   // Animation itself stays on the compositor. Lighting has its own adaptive
@@ -1212,5 +1412,5 @@ function create(o){
  window.addEventListener('blur',()=>{drag=null;paletteDrag=null;endAim();endSoftness();finishEditorDrag();schedule();});
  return {schedule,cameraChanged,setCameraGesture,refresh,setRole,setLoading,requestDock:dockSwitch.request,requested:dockSwitch.requested,get applyingDock(){return applyingDock;}};
 }
-const api={lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,refineFormationLabels,createFormationLayout,shadowViewport,shadowWorldViewport,shadowDetailViewport,detailShadowTokens,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,staticShadows,getShadowIntensity,effectRenderKeys,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
+const api={rotationAxes,rotateContact,rotatedFit,shadowModeFor,topDownContact,projectTopDownPart,portableLightingRequired,portableTokenLight,portableTokenFilter,lightTextureSize,renderLightTexture,rectanglePoint,rectangleLocal,rectangleCorner,rectangleBounds,rectangleFeather,rectangleFalloff,rectangleMask,rectanglePatch,rectangleAim,rectangleTip,rectangleResize,MAX_RECT_SIZE,shadowProjection,projectShadowPart,alphaContacts,formationContacts,refineFormationLabels,createFormationLayout,shadowViewport,shadowWorldViewport,shadowDetailViewport,detailShadowTokens,containedImageRect,convertShadowAlpha,createShadowRenderer,castsShadows,staticShadows,getShadowIntensity,effectRenderKeys,hasDynamicDefinition,MAX_SHADOW_OPACITY,DEFAULT_SHADOW_HEIGHT,DEFAULT_SHADOW_DEFINITION,isDistanceDynamic,distanceFalloff,distanceGradient,STATIC_DISTANCE_EDGE_RATIO,clampEditorPosition,initialEditorPosition,editorLinkEndpoints,validate,validateList,prepare,sample,createDockSwitch,create,insideBeam,angularFalloff,INNER_CONE_RATIO,OUTER_CONE_RATIO,DEFAULT_SOFTNESS,coneProfile,focalMask,focalClip,focalTip,focalAim,focalSoftnessPoint,focalSoftnessAt,focalSoftnessTrack,focalOutline,tokenLightPatch,tokenLightLayers,MAX_LIGHTS,MAX_RADIUS,MIN_APERTURE,MAX_APERTURE};if(typeof module==='object')module.exports=api;else root.CombatLighting=api;
 })(globalThis);

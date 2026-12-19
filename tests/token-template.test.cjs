@@ -6,11 +6,11 @@ function setup(){
  class Image{constructor(){images.push(this);this.naturalWidth=100;this.naturalHeight=200}}
  const c=vm.createContext({uniqueAssetId:prefix=>prefix,Math,Object,Promise,Image,URL:{createObjectURL:f=>`blob:${++seq}:${f.name}`,revokeObjectURL:url=>revoked.push(url)},
   isMasterMode:()=>true,assetExplorer:{open:true},tokenTemplateEditor:{open:false,showModal(){this.open=true},close(){this.open=false}},
-  tokenTemplateLife:{value:'10000'},tokenTemplateStatus:{value:'Normal'},tokenTemplateEditImage:{},tokenTemplateTitle:{},tokenTemplateName:{value:''},tokenTemplatePicker:{value:''},tokenTemplatePreview:{removeAttribute(){delete this.src}},tokenTemplateEmpty:{},tokenTemplateFile:{},tokenTemplateError:{},tokenTemplateConfirm:{},
+  tokenTemplateLife:{value:'10000'},tokenTemplateStatus:{value:'Normal'},tokenTemplateEditImage:{},tokenTemplateTitle:{},tokenTemplateName:{value:''},tokenTemplatePicker:{value:''},document:{getElementById:()=>({})},tokenTemplatePreview:{style:{},removeAttribute(){delete this.src}},tokenTemplateEmpty:{},tokenTemplateFile:{},tokenTemplateError:{},tokenTemplateConfirm:{},
   tokenTemplateState:{draft:null,pendingUrl:null,loadVersion:0},tokenTemplateSettings:{size:1},tokenTemplateSizeControl:{set(v){c.tokenTemplateSettings.size=v},commit(){c.tokenTemplateSettings.size=Math.max(1,Math.min(10,Math.round(c.tokenTemplateSettings.size))) }},
   cancelWorkspaceGestures(){},explorerContent:{querySelector:()=>null},explorerState:{category:'tokens',fileSizes:new Map()},TOKEN_TYPES:{},nextTokenTypeId:1,
   renderAssetExplorerContent(){c.catalogRendered=true},renderTokenDock(){c.dockRendered=true},tokenDockStatus:{}});
- for(const name of ['openTokenTemplateEditor','selectTokenTemplateImage','closeTokenTemplateEditor','confirmTokenTemplate'])vm.runInContext(source(name),c);
+ for(const name of ['updateTokenTemplateOrientation','openTokenTemplateEditor','selectTokenTemplateImage','closeTokenTemplateEditor','confirmTokenTemplate'])vm.runInContext(source(name),c);
  c.images=images;c.revoked=revoked;c.select=(name,type='image/png')=>c.selectTokenTemplateImage({target:{files:[{name,type,size:250000}]}});return c;
 }
 test('new token resets footprint to1 and requires a decoded image before creating',()=>{
@@ -50,4 +50,13 @@ test('cancel or image replacement while editing never revokes the previously sav
 });
 test('invalid initial health does not mutate the type or close the editor',()=>{
  for(const value of ['0','-1','1.5','NaN','1000000001']){const c=setup();c.openTokenTemplateEditor();c.select('token.png');c.images[0].onload();c.tokenTemplateLife.value=value;assert.equal(c.confirmTokenTemplate(),false);assert.equal(Object.keys(c.TOKEN_TYPES).length,0);assert.equal(c.tokenTemplateEditor.open,true);}
+});
+
+test('template rotation is a preview-only operation, saved independently without changing image bytes',()=>{
+ const c=setup();c.openTokenTemplateEditor();c.select('giant.webp','image/webp');c.images[0].onload();
+ c.updateTokenTemplateOrientation(-90);assert.equal(c.tokenTemplatePreview.style.transform,'rotate(270deg)');
+ c.updateTokenTemplateOrientation(90);c.updateTokenTemplateOrientation(90);c.tokenTemplateState.draft.shadowMode='top-down';
+ const url=c.tokenTemplateState.draft.image;assert.equal(c.confirmTokenTemplate(),true);
+ const type=c.TOKEN_TYPES['custom-1'];assert.equal(type.rotation,90);assert.equal(type.shadowMode,'top-down');assert.equal(type.image,url);
+ c.openTokenTemplateEditor('custom-1');assert.equal(c.tokenTemplateState.draft.rotation,90);
 });
